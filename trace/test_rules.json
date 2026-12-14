@@ -1,0 +1,7 @@
+{
+  "missing_codes": ["", " ", "-", "-999", "NA", "N/A", "nd", "not detected", "<LOD", "<lod", "below detection limit"],
+  "duplicate_policy": "keep_first",
+  "unit_conversions": {"mg/L": {"to": "μg/mL", "factor": 1000.0}, "μg/mL": {"to": "mg/L", "factor": 0.001}},
+  "primary_keys": ["sample_id", "timestamp"],
+  "numeric_columns": ["concentration", "temperature", "ph"]
+}
