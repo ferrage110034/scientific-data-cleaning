@@ -1,0 +1,36 @@
+# Default cleaning rules for scientific-data-cleaning Skill.
+# Per-field overrides should be placed in the data dictionary (fields[].constraints).
+
+# Values matching any of these codes are treated as "missing" and MARKED, never imputed.
+missing_codes:
+  - ""
+  - " "
+  - "-"
+  - "-999"
+  - "NA"
+  - "N/A"
+  - "nd"
+  - "not detected"
+  - "<LOD"
+  - "<lod"
+  - "below detection limit"
+
+# How to handle near-duplicates when a primary key group has >1 member.
+duplicate_policy: "keep_first"   # keep_first | keep_last | flag_all
+
+# Unit conversion rules: substring -> target unit and factor.
+# Example: "mg/L" appearing in a cell triggers multiplication by 1000 to μg/mL.
+unit_conversions:
+  "mg/L":      { to: "μg/mL", factor: 1000.0 }
+  "μg/mL":     { to: "mg/L",  factor: 0.001 }
+  "g/L":       { to: "mg/L",  factor: 1000.0 }
+  "kg/m3":     { to: "g/L",   factor: 1.0 }
+  "mg/kg":     { to: "mg/g",  factor: 0.001 }
+  "ppb":       { to: "μg/L",  factor: 1.0 }
+  "ppm":       { to: "mg/L",  factor: 1.0 }
+
+# Columns to use as real primary keys for duplicate detection.
+primary_keys: ["sample_id", "timestamp"]
+
+# Optional: columns that must be numeric after cleaning.
+numeric_columns: ["concentration", "temperature", "pressure"]
