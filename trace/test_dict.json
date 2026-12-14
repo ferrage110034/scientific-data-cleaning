@@ -1,0 +1,10 @@
+{
+  "fields": [
+    {"name": "sample_id", "semantic": "样品编号", "unit": "-", "missing_code": [""], "physical_limits": null, "allow_zero": false, "primary_key": true},
+    {"name": "timestamp", "semantic": "采集时间", "unit": "ISO8601", "missing_code": [""], "physical_limits": null, "allow_zero": false, "primary_key": true},
+    {"name": "concentration", "semantic": "浓度", "unit": "mg/L", "missing_code": ["", " ", "-", "-999", "<LOD", "nd", "not detected"], "physical_limits": [0, 1000], "allow_zero": false, "primary_key": false},
+    {"name": "temperature", "semantic": "温度", "unit": "°C", "missing_code": ["", "NA"], "physical_limits": [-20, 80], "allow_zero": true, "primary_key": false},
+    {"name": "ph", "semantic": "pH 值", "unit": "-", "missing_code": ["", " ", "N/A"], "physical_limits": [0, 14], "allow_zero": false, "primary_key": false},
+    {"name": "note", "semantic": "备注", "unit": "-", "missing_code": [""], "physical_limits": null, "allow_zero": true, "primary_key": false}
+  ]
+}
