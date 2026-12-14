@@ -1,0 +1,8 @@
+sample_id,timestamp,concentration,temperature,ph,note
+S001,2024-01-01T08:00:00Z,12.5,25.0,7.2,
+S001,2024-01-01T08:00:00Z,12.5,25.0,7.2,
+S002,2024-01-01T09:00:00Z,,22.0,7.0,blank missing
+S003,2024-01-01T10:00:00Z,-999,23.0,7.1,encoded missing
+S004,2024-01-01T11:00:00Z,<LOD,24.0,7.3,below detection limit
+S005,2024-01-01T12:00:00Z,9999,26.0,15.0,out of range
+S006,2024-01-01T13:00:00Z,"5.0 mg/L",25.0,7.0,unit test
