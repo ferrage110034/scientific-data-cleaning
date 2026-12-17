@@ -27,7 +27,7 @@ import statistics as st          # local pure-python stats (scripts/statistics.p
 import charts                    # figure builders
 from viz import Canvas, Plot, grayscale_report
 
-SKILL_VERSION = "1.0.0"
+SKILL_VERSION = "1.1.0"
 
 # Canonical profiles for well-known UCI datasets when the CSV has no header row.
 # Matched by column count + filename hint; otherwise generic names are used.
@@ -68,6 +68,54 @@ def _read_rows(path):
     return rows
 
 
+def _read_json_table(path):
+    obj = json.load(open(path, encoding="utf-8-sig"))
+    if isinstance(obj, dict):
+        # find first list-of-dicts value, else treat dict as one row
+        for v in obj.values():
+            if isinstance(v, list) and v and isinstance(v[0], dict):
+                obj = v
+                break
+        else:
+            obj = [obj]
+    if not isinstance(obj, list) or not obj or not isinstance(obj[0], dict):
+        raise ValueError("unsupported JSON table shape")
+    header = list(obj[0].keys())
+    body = [[("" if r.get(h) is None else str(r.get(h))) for h in header] for r in obj]
+    return header, body, True
+
+
+def _read_sqlite(path):
+    import sqlite3
+    con = sqlite3.connect(path)
+    try:
+        cur = con.cursor()
+        names = [r[0] for r in cur.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")]
+        if not names:
+            raise ValueError("no user tables in database")
+        best = None
+        for nm in names:
+            try:
+                cur.execute('SELECT * FROM "%s" LIMIT 5' % nm.replace('"', '""'))
+                cols = [d[0] for d in cur.description]
+                cur.execute('SELECT * FROM "%s"' % nm.replace('"', '""'))
+                rows = cur.fetchall()
+                numeric = sum(1 for v in rows[0] if _parse_float(v) is not None) if rows else 0
+                score = (len(rows), numeric)
+                if best is None or score > best[0]:
+                    best = (score, nm, cols, rows)
+            except Exception:  # noqa: BLE001
+                continue
+        if best is None:
+            raise ValueError("no readable table")
+        _score, nm, cols, rows = best
+        body = [["" if v is None else str(v) for v in r] for r in rows]
+        return [str(c) for c in cols], body, True, nm
+    finally:
+        con.close()
+
+
 def _profile_for(data_name, ncols):
     lower = os.path.basename(data_name).lower()
     for key, prof in KNOWN.items():
@@ -86,11 +134,22 @@ def load_table(case):
     base = os.path.dirname(os.path.abspath(case["__case_path__"]))
     path = data_name if os.path.isabs(data_name) else os.path.join(base, data_name)
     if not os.path.exists(path):
-        # also try sibling in case dir
         alt = os.path.join(base, os.path.basename(data_name))
         path = alt if os.path.exists(alt) else path
     if not os.path.exists(path):
         raise FileNotFoundError("data file not found: %s" % data_name)
+
+    ext = os.path.splitext(path)[1].lower()
+    db_table = None
+    if ext in (".db", ".sqlite", ".sqlite3"):
+        header, body, has_header, db_table = _read_sqlite(path)
+        return {"path": path, "name": os.path.basename(path), "header": header,
+                "rows": body, "has_header": has_header, "n_rows": len(body), "db_table": db_table}
+    if ext == ".json":
+        header, body, has_header = _read_json_table(path)
+        return {"path": path, "name": os.path.basename(path), "header": header,
+                "rows": body, "has_header": has_header, "n_rows": len(body)}
+
     rows = _read_rows(path)
     if not rows:
         raise ValueError("empty data file")
@@ -107,7 +166,6 @@ def load_table(case):
         else:
             header = ["col%d" % (i + 1) for i in range(ncols)]
         body = rows
-    # normalize ragged rows
     n = len(header)
     body = [r + [""] * (n - len(r)) if len(r) < n else r[:n] for r in body]
     return {"path": path, "name": os.path.basename(path), "header": header,
@@ -348,8 +406,29 @@ def main():
 
     # grayscale / CVD check
     n_series = max((len(build_series(table, primary, group_col)) if (primary and group_col) else 1), 1)
+    # 5) grouped means with 95% CI error bars + significance bracket
+    if primary and group_col and len(build_series(table, primary, group_col)) >= 2:
+        series = build_series(table, primary, group_col)
+        gt = next((t for t in group_tests if t["variable"] == primary), None)
+        p_txt = None
+        if gt:
+            pv = gt["anova"]["p_value"] if "ANOVA" in gt["chosen"] else gt["kruskal"]["p_value"]
+            if pv is not None:
+                p_txt = ("p < 0.001" if pv < 0.001 else "p = %.3g" % pv)
+        fig = charts.bar_ci(series, title="Mean %s by %s (95%% CI)" % (primary, group_col),
+                            ylabel=primary, p_text=p_txt)
+        cap = ("Grouped means of %s by %s with 95%% confidence-interval error bars; "
+               "the bracket shows the omnibus test result (%s)."
+               % (primary, group_col, gt["chosen"] if gt else "n/a"))
+        _save("fig5_grouped_means_ci", fig, cap, "bar_ci",
+              {"y": "%s mean" % primary, "x": group_col, "error_bar": "95% CI", "bracket": "omnibus p"},
+              "Mean comparison with uncertainty -> bar + 95% CI error bars (a bare bar hides uncertainty); bracket states the omnibus test.")
+
     gray_ok, gray_detail = grayscale_report(n_series)
     viz_meta["grayscale_check"] = {"ok": gray_ok, "detail": gray_detail}
+
+    # data-quality report (five cleaning dimensions, per record, never imputing)
+    data_quality = _data_quality(table, numeric, categorical)
 
     # ---- assemble result.json ----
     sources = [{"path": table["name"], "sha256": _sha(table["path"]), "rows": table["n_rows"],
@@ -379,12 +458,14 @@ def main():
             "palette": viz_meta["palette"],
             "grayscale_check": viz_meta["grayscale_check"],
             "chart_selection": charts_made,
+            "panel_labels": ["(A) " + f["name"] for f in figures],
         },
         "statistics": {
             "descriptive": desc,
             "group_tests": group_tests,
             "correlations": correlations,
         },
+        "data_quality": data_quality,
         "sources": sources,
         "evidence": evidence,
         "change_log": change_log or ["No cell values modified; only derived statistics and figures were produced."],
@@ -435,14 +516,68 @@ def main():
 
 
 def _r(x, nd):
-    if x is None:
-        return None
     try:
         if isinstance(x, float) and (x != x or math.isinf(x)):
             return None
         return round(float(x), nd)
     except Exception:  # noqa: BLE001
         return None
+
+
+def _data_quality(table, numeric, categorical):
+    """Field-level data-quality report: missing, duplicates, type issues, ranges.
+
+    Reports counts and affected records; never imputes or silently drops.
+    """
+    header = table["header"]
+    rows = table["rows"]
+    n = len(rows)
+    fields = []
+    total_missing = 0
+    dup_rows = 0
+    seen = set()
+    for r in rows:
+        key = tuple(str(c).strip() for c in r)
+        if key in seen:
+            dup_rows += 1
+        else:
+            seen.add(key)
+    for j, name in enumerate(header):
+        vals = [r[j] for r in rows]
+        blank = sum(1 for v in vals if str(v).strip() == "")
+        parsed = [_parse_float(v) for v in vals]
+        nonblank = [v for v in vals if str(v).strip() != ""]
+        nonnum = sum(1 for v in nonblank if _parse_float(v) is None)
+        total_missing += blank
+        entry = {"field": name,
+                 "kind": "numeric" if name in numeric else "categorical",
+                 "n": n,
+                 "missing": blank,
+                 "missing_rate": round(blank / n, 6) if n else None}
+        if name in numeric:
+            nums = [p for p in parsed if p is not None]
+            if nums:
+                q1 = st.quantile(nums, 0.25)
+                q3 = st.quantile(nums, 0.75)
+                iqr = q3 - q1
+                lo_f, hi_f = q1 - 1.5 * iqr, q3 + 1.5 * iqr
+                outliers = sum(1 for v in nums if v < lo_f or v > hi_f)
+                entry.update({"min": round(min(nums), 6), "max": round(max(nums), 6),
+                              "iqr_outliers": outliers,
+                              "non_numeric": nonnum})
+        else:
+            entry["levels"] = len(set(str(v).strip() for v in vals if str(v).strip() != ""))
+            entry["non_numeric"] = 0
+        entry["action"] = "exclude missing rows from that field's analysis (no imputation)" if blank else "none"
+        fields.append(entry)
+    return {
+        "n_rows": n,
+        "n_fields": len(header),
+        "total_missing_cells": total_missing,
+        "duplicate_rows": dup_rows,
+        "fields": fields,
+        "policy": "missing values are excluded per analysis and marked, never imputed; duplicates reported, not silently dropped",
+    }
 
 
 def _clean(d):
@@ -461,3 +596,4 @@ def _clean(d):
 
 if __name__ == "__main__":
     sys.exit(main())
+
