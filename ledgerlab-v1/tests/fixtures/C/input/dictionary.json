@@ -1,0 +1,6 @@
+{
+  "dialect":{"encoding":"UTF-8","delimiter":";","decimal":","},
+  "key":["cell"],
+  "fields":{"cell":"原表单元格标识，业务唯一","region":"分区，不足以作键","hits":"原表公布分子，非负整数或 NA","total":"原表公布分母，非负整数或 NA","share":"公布占比，空串或 NA 为未报告，< 数值为左删失","scale":"标度，不得猜测","ref":"原表证据定位"},
+  "rules":{"to_percent":{"%":"1","fraction":"100"},"bounds":[0,100],"tolerance_percentage_points":"0.05"}
+}
