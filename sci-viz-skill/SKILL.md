@@ -28,7 +28,7 @@ description: >
 ## 适用条件
 
 - 表格数据：至少一个连续数值列；若有 2–10 个水平的分组列可做组间比较，否则只做描述统计与相关。
-- 支持带表头（`sepal_length,species`）与无表头（如 UCI Iris 的 5 列纯数字）两种形态。
+- 支持带表头（`sepal_length,species`）与无表头（如 UCI Iris 的 5 列纯数字）两种形态；支持 CSV/TSV、JSON 数组、SQLite 数据库（`.db/.sqlite`，自动选行数最多的表）。
 - 分隔符自动识别（`,` `;` `\t`），编码按 `utf-8-sig` 读取。
 
 ## 不适用情况
@@ -58,6 +58,7 @@ python run_case.py --case /input/case.json --out /app/output
 | `figures/fig2_grouped_comparison.svg/.png` | 分组箱线图（中位线、IQR、1.5×IQR 须、抖动散点） |
 | `figures/fig3_correlation.svg/.png` | 相关散点 + 最小二乘拟合线 + r/p 标注 |
 | `figures/fig4_qq_normality.svg/.png` | 正态 Q-Q 图（支撑 ANOVA vs Kruskal 的选择） |
+| `figures/fig5_grouped_means_ci.svg/.png` | 分组均值 + 95% CI 误差线 + 显著性括号 |
 
 ## 关键流程
 
@@ -71,11 +72,12 @@ python run_case.py --case /input/case.json --out /app/output
 4. **依证据选检验**：所有分组均通过正态（p>0.05）→ 单因素 ANOVA(F)；否则 → Kruskal-Wallis(H)。
    选择理由写入 `statistics.group_tests[].reason`。
 5. **相关**：数值列两两给出 Pearson r、p 与 Spearman ρ。
-6. **出图**：分布→直方图；分类×连续→箱线图；连续×连续→散点+拟合；正态性→Q-Q。
-   每张图同时写 SVG（矢量，零依赖）与 PNG（Pillow 2× 超采样），并配 `caption` 与 `selection_reason`。
-7. **可读性**：配色用 Okabe-Ito 色盲友好色板，每个系列额外用不同 marker；`visualization.grayscale_check`
+6. **出图**：分布→直方图；分类×连续→箱线图 +（均值+95% CI 误差线+显著性括号）；连续×连续→散点+拟合；正态性→Q-Q。
+   每张图同时写 SVG（矢量，零依赖）与 PNG（Pillow 2× 超采样），并配 `caption` 与 `selection_reason`；`visualization.panel_labels` 给出面板编号。
+7. **数据质量报告**：`data_quality` 逐字段给出缺失数/缺失率/极值/IQR 离群数/水平数/处理动作，并统计重复行；缺失只标记与排除、从不插补。
+8. **可读性**：配色用 Okabe-Ito 色盲友好色板，每个系列额外用不同 marker；`visualization.grayscale_check`
    给出各系列灰度亮度与可分性。坐标轴数值用"nice ticks"，标签用英文避免无中文字体时的豆腐块。
-8. **落盘**：`result.json` + 图件；`sources` 记数据表 SHA-256；不写时间戳，保证两次运行字节一致（可复跑）。
+9. **落盘**：`result.json` + 图件；`sources` 记数据表 SHA-256；不写时间戳，保证两次运行字节一致（可复跑）。
 
 ## 数值实现说明（可核验）
 
@@ -114,7 +116,7 @@ $ python run_case.py --case /input/case.json --out /app/output
 
 ## 维护信息
 
-- 版本：1.0.0
+- 版本：1.1.0
 - 依赖：Python 3.9+；SVG 零依赖；PNG 需要 Pillow（缺失时自动降级为仅 SVG 并如实标注）。
 - 随机性：无随机抽样，输出对同一输入完全确定（两次运行字节一致）。
 - 许可：仅用于本挑战的固定案例评测。
