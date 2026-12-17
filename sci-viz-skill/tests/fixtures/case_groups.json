@@ -1,0 +1,9 @@
+{
+  "case_id": "fixture-groups",
+  "data": "groups.csv",
+  "group": "group",
+  "task": "Produce publishable figures for value across groups.",
+  "output_contract": {
+    "required_fields": ["case_id", "status", "figures", "visualization", "statistics", "sources", "uncertainty", "provenance"]
+  }
+}
