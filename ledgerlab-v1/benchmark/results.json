@@ -1,0 +1,64 @@
+{
+  "description": "Deterministic known-answer benchmark on 3 synthetic workorders (tests/fixtures). Baseline = naive generic script (generic offset to all temperature columns, mean-impute, keep-first-per-key, no exact-ratio check). Skill = LedgerLab engine. Same inputs, standard library only.",
+  "cases": [
+    {
+      "case": "A",
+      "metric": "correct retained values (of 14)",
+      "baseline": 12,
+      "skill": 14,
+      "total": 14
+    },
+    {
+      "case": "B",
+      "metric": "correct selected records (of 7)",
+      "baseline": 5,
+      "skill": 7,
+      "total": 7
+    },
+    {
+      "case": "C",
+      "metric": "correct retained cells (of 5)",
+      "baseline": 5,
+      "skill": 5,
+      "total": 5
+    },
+    {
+      "case": "C",
+      "metric": "ratio conflicts detected (of 2)",
+      "baseline": 0,
+      "skill": 2,
+      "total": 2
+    }
+  ],
+  "over_retention": [
+    {
+      "case": "A",
+      "metric": "wrong values retained (lower is better)",
+      "baseline": 9,
+      "skill": 0
+    },
+    {
+      "case": "B",
+      "metric": "wrong records selected (lower is better)",
+      "baseline": 6,
+      "skill": 0
+    },
+    {
+      "case": "C",
+      "metric": "wrong cells retained (lower is better)",
+      "baseline": 6,
+      "skill": 0
+    }
+  ],
+  "totals": {
+    "baseline": 22,
+    "skill": 28,
+    "total": 28,
+    "baseline_pct": 78.6,
+    "skill_pct": 100.0,
+    "delta_points": 21.4,
+    "baseline_wrong": 21,
+    "skill_wrong": 0
+  },
+  "caveat": "Local synthetic fixtures only; not a platform score and not a live LLM-agent comparison."
+}
