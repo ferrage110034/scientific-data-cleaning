@@ -1,0 +1,16 @@
+rid	site	period	stat	printed	u	ref
+b01	N-7	Q1	mean	0.002	g/L	P1:T3:a
+b02	 north7 	Q1	mean	2.00	mg/L	P2:T3:a
+b03	n-7	Q1	SD	0.3	mg/L	P2:T3:b
+b04	S2	Q1	mean	4.0	mg/L	P1:T3:c
+b05	S2	Q1	mean	4.5	mg/L	P2:T3:c
+b06	S2	Q2	mean	5.0	mg/L	P2:T3:d
+b07	S2	Q2	mean	5.2	mg/L	P2:T3:e
+b08	north7	Q2	mean	ND	mg/L	P1:T3:f
+b09	N-7	Q2	mean	0	mg/L	P2:T3:f
+b10	N007	Q1	mean	2	mg/L	P2:T3:g
+b11	N7?	Q1	mean	0.002	g/L	P2:T3:h
+b12	S2	Q2	SD	0.2	mg/L	P2:T3:i
+b13	S2	Q2	SD	0.20	μg/mL	P2:T3:j
+b14	S2	Q1	SD	0.005	g/L	P2:T3:k
+b15	S2	Q1	SD	0.4	mg/L	P1:T3:k
