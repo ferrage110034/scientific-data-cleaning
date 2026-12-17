@@ -96,17 +96,18 @@ class Canvas:
                             fill=color, width=max(1, int(round(width * self.scale))))
 
     def text(self, x, y, s, size=12, color="#000000", anchor="start", bold=False):
-        s = _xml_escape(s)
+        raw = str(s)
+        esc = _xml_escape(s)
         weight = "bold" if bold else "normal"
         self.svg.append('<text x="%.2f" y="%.2f" font-family="Arial,Helvetica,sans-serif" font-size="%s" '
                         'font-weight="%s" fill="%s" text-anchor="%s">%s</text>'
-                        % (x, y, size, weight, color, anchor, s))
+                        % (x, y, size, weight, color, anchor, esc))
         if self._draw:
             font = _pil_font(int(round(size * self.scale)), bold)
             try:
-                self._draw.text((self._s(x), self._s(y)), s, fill=color, font=font, anchor=_anchor(anchor))
+                self._draw.text((self._s(x), self._s(y)), raw, fill=color, font=font, anchor=_anchor(anchor))
             except Exception:  # noqa: BLE001
-                self._draw.text((self._s(x), self._s(y)), s, fill=color, font=font)
+                self._draw.text((self._s(x), self._s(y)), raw, fill=color, font=font)
 
     def rot_text(self, cx, cy, s, size=12, color="#222222", angle=-90):
         """Rotated text (for y-axis labels): SVG rotate transform + PIL rotated paste."""
