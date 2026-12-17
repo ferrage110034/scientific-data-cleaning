@@ -1,0 +1,5 @@
+{
+  "case_id":"C-published-rate",
+  "materials":["summary.csv","dictionary.json","task.md"],
+  "output_contract":{"case_id":"string","status":"ok|partial|error","files":["rates.csv","decisions.jsonl","qc.json","report.md","replay.py"],"qc":{"n_source":"integer","n_retained":"integer","n_comparable":"integer","n_conflicts":"integer","conflict_rate":"number or null"},"sources":"array of objects with path and sha256","limitations":"array of strings"}
+}
