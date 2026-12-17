@@ -23,8 +23,10 @@ python run_case.py --case /input/case.json --out /app/output
 ```
 
 脚本从 `case.json` 读 `case_id`、`data`、`group` 与 `output_contract`，产出 `result.json` 与
-`figures/` 下四张图（每张同时是 **矢量 SVG** 与 **2× 超采样 PNG**）：分布直方图、分组箱线图、
-相关散点（OLS 拟合 + r/p）、正态 Q-Q 图。
+`figures/` 下五张图（每张同时是 **矢量 SVG** 与 **2× 超采样 PNG**）：分布直方图、分组箱线图、
+相关散点（OLS 拟合 + r/p）、正态 Q-Q 图、分组均值 + 95% CI 误差线 + 显著性括号。
+另附 `data_quality` 字段级数据质量报告（缺失/离群/重复行，只标记不插补）。
+支持 CSV/TSV、JSON 数组、SQLite 数据库（自动选表）；带表头与无表头（UCI 纯数字）均可。
 
 ### 关键设计（相对基础 Agent 的实质差异）
 
@@ -38,6 +40,8 @@ python run_case.py --case /input/case.json --out /app/output
 4. **可读性可核验。** Okabe-Ito 色盲友好色板 + 每系列不同 marker（灰度下靠形状也能分）；
    `visualization.grayscale_check` 输出各系列灰度亮度与可分性。坐标轴用 nice ticks、英文标签避免无中文字体时的豆腐块。
 5. **确定性可复跑。** 不写时间戳、无随机抽样，同一输入两次运行 SVG 字节一致（评测器的稳定性检查据此判定）。
+6. **数据质量先行。** `data_quality` 逐字段报告缺失/缺失率/极值/IQR 离群/水平数/处理动作与重复行数，
+   缺失只标记与排除、从不插补；无分组列时如实降级为描述+相关并写入 `uncertainty`。
 6. **纯标准库统计 + 零依赖 SVG。** 不依赖 numpy/scipy/matplotlib；PNG 用 Pillow，缺失时自动降级为仅 SVG 并如实标注，
    保证在任何 Harbor 镜像里都能产出图件。
 
