@@ -9,6 +9,21 @@ python -B run.py example.json --out demo --verify
 
 示例输出：2 条源行，4 个单元格，3 个可用，1 个未报告；第一行 293.15 K → 20.00 °C，温差 2 K → 2 °C。进入 demo 运行 `python -B run.py inputs/case.json --plan plan.json --out replay`，核对表和哈希。同一输出目录只允许字节一致的重跑；改输入请换新目录。
 
+## 自测与基线对照（可复跑）
+
+```sh
+python -B tests/selftest.py        # 绑定夹具端到端断言，20 项全部通过
+python -B benchmark/run_benchmark.py   # 朴素基线 vs 引擎，写 benchmark/results.json
+```
+
+- `tests/selftest.py` 在 `tests/fixtures/`（三份自制合成工作单，含已知答案）上运行引擎，断言精确结果：
+  温度绝对量 vs 区间量、比例 0.05 与 0.051 边界、去重对输入行序不变，并验证契约校验器能发现
+  删除嵌套字段 / 类型错误 / 篡改清洗值。
+- `benchmark/run_benchmark.py` 用相同输入、相同标准库、精确十进制算术，对照「通用朴素脚本」与
+  LedgerLab 引擎；结果写入 `benchmark/results.json` 和 `benchmark/README.md`。当前：引擎 28/28 正确、
+  误纳 0；朴素基线 22/28、误纳 21。这些是本地合成夹具结果，不是平台分数。
+- 字段级规则（定位、单位、缺失/删失、去重、比例核对）见 `references/rules.md`。
+
 ## 从实际输入建规则
 
 `python -B run.py CASE --plan PLAN --out DIR`。CASE 是真实案例，不必改写；独立 PLAN 传入示例中 plan 对象。省略 --plan 只适用于本身提供 plan 的输入。`records` 仅适合内联字符串表；用文件时去掉 records，填 `file`（相对 CASE 的路径）、`encoding`（默认 utf-8-sig）、`delimiter`（默认按 CSV/TSV）。`materials` 加入要随证据归档的字典、工作单和源文件路径。不要把凭证或无关文件当材料。原始输入只读。多个事实表分别跑，必要时按工作单先合并并保留原始文件位置和适配程序。
