@@ -30,7 +30,7 @@ python run_case.py --case /input/case.json --out /app/output
 
 ## 输入
 
-- **数据表**：CSV/TSV，带或不带表头均可；分隔符自动识别；`utf-8-sig` 读取。
+- **数据表**：CSV/TSV，带或不带表头均可；分隔符自动识别；`utf-8-sig` 读取。也支持 JSON 数组与 SQLite 数据库（`.db/.sqlite`，自动选行数最多的表）。
   - 无表头且列数匹配时套用已知列名（Iris=5 列、Wine=14 列、Concrete=9 列）。
 - **case.json**：`case_id`、`data`（相对 case.json 解析）、`group`（可选）、`output_contract`（权威）。
 
@@ -43,6 +43,7 @@ python run_case.py --case /input/case.json --out /app/output
 | `figures/fig2_grouped_comparison.svg/.png` | 分组箱线图（IQR + 须 + 抖动散点 + 中位线） |
 | `figures/fig3_correlation.svg/.png` | 相关散点 + OLS 拟合 + r/p |
 | `figures/fig4_qq_normality.svg/.png` | 正态 Q-Q |
+| `figures/fig5_grouped_means_ci.svg/.png` | 分组均值 + 95% CI 误差线 + 显著性括号 |
 
 ### result.json 关键字段
 
@@ -52,6 +53,8 @@ python run_case.py --case /input/case.json --out /app/output
 - `statistics.descriptive`：每个数值列 n/均值/SD/中位数/IQR/偏度/峰度/95% CI + 正态性 K² 与 p。
 - `statistics.group_tests`：ANOVA(F) 与 Kruskal(H) 两套结果 + `chosen` + `reason`。
 - `statistics.correlations`：Pearson r、p、Spearman ρ。
+- `data_quality`：字段级数据质量报告（缺失数/缺失率/极值/IQR 离群数/水平数/处理动作）+ 重复行统计；缺失只标记、不插补。
+- `visualization.panel_labels`：面板编号。
 - `sources`：数据表路径与 SHA-256。
 - `contract_coverage`：逐项核对平台契约，实算 `all_present`。
 
@@ -92,4 +95,4 @@ python -B benchmark/run_benchmark.py   # 朴素基线 vs 本 Skill，写 benchma
 
 ## 版本与许可
 
-- 版本 1.0.0，仅用于本挑战的固定案例评测。
+- 版本 1.1.0，仅用于本挑战的固定案例评测。
