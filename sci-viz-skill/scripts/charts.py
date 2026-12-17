@@ -149,6 +149,48 @@ def qq(values, title, xlabel="Theoretical quantiles", ylabel="Sample quantiles")
     return c
 
 
+def bar_ci(series, title, ylabel, p_text=None):
+    """Grouped means with 95% CI error bars and an optional significance bracket."""
+    names = list(series.keys())
+    data = [series[n] for n in names]
+    means = [st.mean(d) for d in data]
+    cis = [st.mean_ci95(d) for d in data]
+    los = [c[0] for c in cis]
+    his = [c[1] for c in cis]
+    lo = min(los)
+    hi = max(his)
+    pad = (hi - lo) * 0.15 if hi > lo else 1.0
+    ylo = min(0.0, lo - pad)
+    yhi = hi + (hi - ylo) * 0.30  # headroom for the significance bracket + label
+    W, H = 720, 460
+    c = Canvas(W, H)
+    p = Plot(c, 78, 56, W - 40, H - 74)
+    yt = nice_ticks(ylo, yhi, 6)
+    p.axes(0, len(names), ylo, yhi, [], yt, "", ylabel, title=title)
+    slot = (p.x1 - p.x0) / len(names)
+    base = p.sy(max(ylo, 0.0), ylo, yhi)
+    for i, (n, m, l, h) in enumerate(zip(names, means, los, his)):
+        cx = p.x0 + slot * (i + 0.5)
+        bw = slot * 0.5
+        color = PALETTE[i % len(PALETTE)]
+        ytop = p.sy(m, ylo, yhi)
+        c.rect(cx - bw / 2, min(base, ytop), bw, abs(base - ytop), fill=color, outline=color)
+        c.line(cx, p.sy(l, ylo, yhi), cx, p.sy(h, ylo, yhi), "#333333", 2)
+        c.line(cx - bw * 0.22, p.sy(l, ylo, yhi), cx + bw * 0.22, p.sy(l, ylo, yhi), "#333333", 2)
+        c.line(cx - bw * 0.22, p.sy(h, ylo, yhi), cx + bw * 0.22, p.sy(h, ylo, yhi), "#333333", 2)
+        c.marker(cx, ytop, 3.2, "#333333", "circle")
+        c.text(cx, p.y1 + 18, n, 11, "#222222", "middle")
+    if p_text:
+        bx0 = p.x0 + slot * 0.5
+        bx1 = p.x0 + slot * (len(names) - 0.5)
+        yb = p.sy(hi + (hi - ylo) * 0.12, ylo, yhi)
+        c.line(bx0, yb, bx1, yb, "#333333", 1)
+        c.line(bx0, yb, bx0, yb + 5, "#333333", 1)
+        c.line(bx1, yb, bx1, yb + 5, "#333333", 1)
+        c.text((bx0 + bx1) / 2, yb - 4, p_text, 11, "#333333", "middle")
+    return c
+
+
 def _legend(c, names, x, y):
     for i, name in enumerate(names):
         yy = y + i * 20
