@@ -1,0 +1,74 @@
+{
+  "description": "Deterministic known-answer benchmark on a bundled synthetic fixture (tests/fixtures/groups.csv). Baseline = naive one-bar-chart script (no normality check, no captions, no grayscale, no contract check). Skill = sci-viz-skill. Same input, same Python.",
+  "checklist": [
+    {
+      "criterion": "分布直方图产出",
+      "key": "distribution_figure",
+      "baseline": 0,
+      "skill": 1
+    },
+    {
+      "criterion": "分组箱线图产出",
+      "key": "grouped_figure",
+      "baseline": 0,
+      "skill": 1
+    },
+    {
+      "criterion": "相关散点产出",
+      "key": "correlation_figure",
+      "baseline": 0,
+      "skill": 1
+    },
+    {
+      "criterion": "正态性诊断(Q-Q / K2)",
+      "key": "normality_diagnostic",
+      "baseline": 0,
+      "skill": 1
+    },
+    {
+      "criterion": "每张图都有图注",
+      "key": "evert_caption",
+      "baseline": 0,
+      "skill": 1
+    },
+    {
+      "criterion": "每张图都有选型理由",
+      "key": "selection_reason",
+      "baseline": 0,
+      "skill": 1
+    },
+    {
+      "criterion": "灰度/色盲可分性检查",
+      "key": "grayscale_check",
+      "baseline": 0,
+      "skill": 1
+    },
+    {
+      "criterion": "依正态性选检验(ANOVA/Kruskal)",
+      "key": "normality_aware_test",
+      "baseline": 0,
+      "skill": 1
+    },
+    {
+      "criterion": "逐项核对平台契约(实算)",
+      "key": "contract_coverage",
+      "baseline": 0,
+      "skill": 1
+    },
+    {
+      "criterion": "两次运行字节一致",
+      "key": "deterministic",
+      "baseline": 0,
+      "skill": 1
+    }
+  ],
+  "totals": {
+    "baseline": 0,
+    "skill": 10,
+    "total": 10,
+    "baseline_pct": 0.0,
+    "skill_pct": 100.0,
+    "delta_points": 100.0
+  },
+  "caveat": "Local synthetic fixture only; not a platform score and not a live LLM-agent comparison."
+}
