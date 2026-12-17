@@ -1,0 +1,5 @@
+{
+  "case_id":"B-editions",
+  "materials":["records.tsv","sites.csv","editions.csv","task.md"],
+  "output_contract":{"case_id":"string","status":"ok|partial|error","artifacts":{"accepted":"selected.tsv","lineage":"lineage.csv","groups":"groups.json","report":"qc.md"},"counts":{"input":"integer","selected":"integer","by_decision":"object"},"sources":"array of objects with path and sha256","unresolved":"array of record IDs","replay":"replay.py"}
+}
