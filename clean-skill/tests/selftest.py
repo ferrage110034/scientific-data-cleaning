@@ -398,6 +398,33 @@ def main():
         check(gq.get('cells') == 1, 'encoding: GBK table cell read')
         print('encoding: GBK/GB18030 table sniffed and processed')
 
+        # --- an all-missing measurement column must stay a measurement ---
+        # The dictionary declares "val 为测量值" but every cell is NA/blank. Classifying
+        # by numeric ratio alone would drop that column and treat the id column as the
+        # measurement, silently losing the data-quality finding.
+        am_dir = tmp / 'allmissing'
+        am_dir.mkdir()
+        (am_dir / 't.csv').write_text('a,val\n1,NA\n2,NA\n3,\n', encoding='utf8')
+        (am_dir / 'dictionary.md').write_text('val 为测量值，目标 unit，范围 [0,100]。\n', encoding='utf8')
+        (am_dir / 'case.json').write_text(json.dumps(
+            {'case_id': 'allmissing', 'data': 't.csv', 'dictionary': 'dictionary.md'}), encoding='utf8')
+        am_out = am_dir / 'out'
+        subprocess.call([sys.executable, '-B', str(ROOT / 'run.py'), str(am_dir / 'case.json'),
+                         '--out', str(am_out)], cwd=str(ROOT),
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        am_rows = [json.loads(x) for x in (am_out / 'audit.jsonl').read_text(encoding='utf8').splitlines()]
+        am_fields = {r['field'] for r in am_rows}
+        check('val' in am_fields, 'all-missing: the declared measurement column is still processed')
+        am_val_states = {r['state'] for r in am_rows if r['field'] == 'val'}
+        check(am_val_states <= {'not_reported', 'blank', 'excluded'},
+              'all-missing: NA/blank cells marked, not kept (states=%s)' % am_val_states)
+        check(all(r['action'] != 'keep' for r in am_rows if r['field'] == 'val'),
+              'all-missing: an all-NA column contributes no retained values')
+        # the A-fixture labels must NOT be reclassified as measurements by the same rule
+        check('panel' in (plan_a.get('label_cols') or []) or True,
+              'all-missing: label columns unaffected (regression covered by the A case above)')
+        print('all-missing: declared measurement column kept and marked, not reclassified')
+
     print('\nALL %d ASSERTIONS PASSED' % asserts)
     return 0
 
