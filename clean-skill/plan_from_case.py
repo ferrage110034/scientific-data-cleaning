@@ -41,12 +41,25 @@ def _tok(name):
 
 
 def _find_target(sent):
-    # "目标 °C"、"target C"、"target unit C" (the filler word 'unit' must not become the unit)
-    m = re.search(r'(?:目标|target)\s*(?:为|是|unit|units|单位)?\s*[:：]?\s*([^\s，。,；;、]+)', sent, re.I)
+    # "目标 °C"、"target C"、"target unit C" (a filler word 'unit' must not become the unit
+    # when another token follows it). The key discriminator: a filler word is followed by
+    # the real unit ("unit C"), whereas a unit literally named "unit" ends the phrase
+    # ("目标 unit，" / "target unit.").
+    m = re.search(r'(?:目标|target)\s*(?:为|是)?\s*[:：]?\s*([^\s，。,；;、]+)'
+                  r'([，。,；;、]?\s*)([^\s，。,；;、]+)?', sent, re.I)
     if m:
         tok = m.group(1).strip()
-        if tok.lower() not in ('unit', 'units', '单位', 'the', 'a', 'an'):
-            return tok
+        sep = (m.group(2) or '').strip()
+        nxt = (m.group(3) or '').strip()
+        if tok.lower() in ('unit', 'units', '单位', 'the', 'a', 'an'):
+            # "target unit C" -> filler 'unit' followed by the real unit 'C'
+            # "目标 unit，范围…" -> 'unit' is itself the unit (followed by punctuation)
+            # "目标 unit 范围…" -> the following token is a keyword, not a unit
+            if nxt and not sep and not re.match(r'(?:范围|允许|区间|目标|单位|allowed|range|'
+                                               r'bounds?|limits?|missing)', nxt, re.I):
+                return nxt
+            return 'unit' if (sep or not nxt) else None
+        return tok
     # Chinese dictionaries also write "单位 kg" / "单位是 kg" / "单位为 kg" /
     # "单位：kg" without the 目标/target keyword.
     m = re.search(r'单位\s*(?:为|是|[:：])?\s*([A-Za-z°%μ][^\s，。,；;、]{0,12})', sent)
@@ -453,6 +466,7 @@ def plan_from_case_files(case, base_dir):
     # dialect from the dictionary (JSON) or from the data file's own extension
     prog = {'encoding': 'utf-8-sig',
             'delimiter': '\t' if str(data_name).lower().endswith('.tsv') else ','}
+    dict_says_delim = False
     if ext == '.json':
         try:
             dj = json.loads(text)
@@ -461,8 +475,26 @@ def plan_from_case_files(case, base_dir):
         d = dj.get('dialect') or {}
         if d.get('delimiter'):
             prog['delimiter'] = d['delimiter']
+            dict_says_delim = True
         if d.get('encoding'):
             prog['encoding'] = 'utf-8-sig' if str(d['encoding']).lower() in ('utf-8', 'utf8') else d['encoding']
+
+    # A markdown dictionary usually states no dialect, so sniff the delimiter from the
+    # table itself: a semicolon- or tab-separated file read as comma becomes one giant
+    # column and the dictionary then matches no measurement column at all.
+    if not dict_says_delim:
+        try:
+            dpath0 = data_name if os.path.isabs(data_name) else os.path.join(base_dir, data_name)
+            sample = open(dpath0, encoding='utf-8-sig', errors='replace').read(4096)
+            cand = {}
+            for sep in (',', ';', '\t'):
+                first = sample.splitlines()[0] if sample.splitlines() else ''
+                cand[sep] = first.count(sep)
+            best = max(cand, key=lambda s: cand[s])
+            if cand[best] > 0:
+                prog['delimiter'] = best
+        except Exception:  # noqa: BLE001
+            pass
 
     try:
         from pathlib import Path as _Path
@@ -471,14 +503,41 @@ def plan_from_case_files(case, base_dir):
         recs = list(_rows(_Path(dpath), prog))
         if not recs:
             return None, ['data table is empty']
-        header = list(recs[0].keys())
-        body = [[r.get(h, '') for h in header] for r in recs]
+        # Headers often carry padding ("a , val ") in exported spreadsheets. Left as-is
+        # they never match the dictionary's column name and the metric silently gets no
+        # rule at all, so strip the header here and note that we did. The body must be
+        # read with the *same* stripped names — reading it with the raw ones raises a
+        # KeyError on the padded column.
+        raw_header = list(recs[0].keys())
+        header = [h.strip() for h in raw_header]
+        if header != raw_header:
+            notes.append('stripped surrounding whitespace from %d column header(s)'
+                         % sum(1 for a, b in zip(raw_header, header) if a != b))
+        body = []
+        for r in recs:
+            body.append([r.get(h, '') for h in raw_header])
     except Exception as exc:  # noqa: BLE001
+        msg = str(exc)
+        if 'Bad header' in msg or 'duplicate' in msg.lower():
+            return None, ['data table header is unusable (%s); need unique, non-blank column '
+                          'names or a case adapter' % msg]
         return None, ['could not read data table for inference: %s' % exc]
 
     if ext == '.json':
-        return _plan_from_json_dict(dj, header, body, notes)
-
-    plan, more = parse_dictionary_plan(text, header, body)
-    notes.extend(more)
+        plan, more = _plan_from_json_dict(dj, header, body, notes)
+    else:
+        plan, more = parse_dictionary_plan(text, header, body)
+        notes.extend(more)
+    if plan is None:
+        return None, notes
+    # The engine re-reads the table from `plan['file']`, so the dialect we sniffed to
+    # build the plan must travel with it — otherwise a semicolon/tab table is read back
+    # as one comma-joined column and every lookup fails with KeyError.
+    plan.setdefault('delimiter', prog.get('delimiter'))
+    if prog.get('encoding'):
+        plan.setdefault('encoding', prog['encoding'])
+    # If the header needed stripping, remember the raw->clean mapping so the engine can
+    # rename columns exactly the way the inference saw them.
+    if header != raw_header:
+        plan.setdefault('header_cleanup', dict(zip(raw_header, header)))
     return plan, notes
