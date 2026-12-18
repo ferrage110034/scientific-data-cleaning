@@ -1,0 +1,84 @@
+{
+  "description": "Deterministic known-answer benchmark on 3 synthetic workorders (tests/fixtures). Baseline = naive generic script (whole-row drop on blanks, one offset for all temperature columns, keep-first-per-key, no ratio check, no per-record evidence). Skill = this cleaning engine. Same inputs, stdlib only.",
+  "checklist": [
+    {
+      "criterion": "A: not_reported / missing / true zero kept distinct (no imputation)",
+      "key": "missing_not_zero",
+      "skill": 1,
+      "baseline": 0
+    },
+    {
+      "criterion": "A: absolute temperature offset vs interval (no offset)",
+      "key": "absolute_vs_interval",
+      "skill": 1,
+      "baseline": 0
+    },
+    {
+      "criterion": "A: reversible unit conversion with recorded factor",
+      "key": "unit_conversion",
+      "skill": 1,
+      "baseline": 0
+    },
+    {
+      "criterion": "A: out-of-range quarantined, source value not rewritten",
+      "key": "out_of_range_quarantine",
+      "skill": 1,
+      "baseline": 0
+    },
+    {
+      "criterion": "C: exact rational ratio audit",
+      "key": "ratio_exact",
+      "skill": 1,
+      "baseline": 0
+    },
+    {
+      "criterion": "B: duplicate adjudication by real key + source priority",
+      "key": "dedup_primary_key",
+      "skill": 1,
+      "baseline": 0
+    },
+    {
+      "criterion": "B: winners invariant to input row order",
+      "key": "stability_to_order",
+      "skill": 1,
+      "baseline": 0
+    },
+    {
+      "criterion": "A/B/C: per-record audit.jsonl + cells.csv ledger",
+      "key": "per_record_evidence",
+      "skill": 1,
+      "baseline": 0
+    },
+    {
+      "criterion": "A/B/C: report numbers derived from the same ledger",
+      "key": "report_matches_table",
+      "skill": 1,
+      "baseline": 0
+    },
+    {
+      "criterion": "A: two runs produce an identical result core",
+      "key": "deterministic",
+      "skill": 1,
+      "baseline": 0
+    }
+  ],
+  "totals": {
+    "baseline": 0,
+    "skill": 10,
+    "total": 10,
+    "baseline_pct": 0.0,
+    "skill_pct": 100.0,
+    "delta_points": 100.0
+  },
+  "naive_baseline_counts": {
+    "A_retained": 5,
+    "B_selected": 11,
+    "C_retained": 11
+  },
+  "skill_counts": {
+    "A_kept": 9,
+    "B_kept": 7,
+    "C_kept": 5
+  },
+  "caveat": "Local synthetic fixtures only; not a platform score and not a live LLM-agent comparison."
+}
