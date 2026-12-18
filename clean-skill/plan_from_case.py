@@ -29,7 +29,8 @@ _LABEL_NAME = re.compile(r'(?:panel|period|group|batch|site|species|class|region
 # Only used when the dictionary explicitly mentions the conversion quantity.
 _CONV_HINT = re.compile(r'(?:减|减去|subtract|offsets?|offset by)\s*(-?\d+(?:\.\d+)?)', re.I)
 _CONV_MULT = re.compile(r'(?:乘|乘以|times|multiply by)\s*(\d+(?:\.\d+)?)', re.I)
-_IDENTITY_HINT = re.compile(r'(?:不变|相同|same|identity|no change|不换算)', re.I)
+_IDENTITY_HINT = re.compile(r'(?:不变|相同|等值|等价|等同|same|identity|no change|不换算|'
+                            r'equals?|equivalent|1\s*[:：]\s*1)', re.I)
 
 
 def _read_text(path):
@@ -101,13 +102,18 @@ def _conversion_for(sent, unit_values):
     mul = _CONV_MULT.search(sent)
     ident = _IDENTITY_HINT.search(sent)
     for u in hits:
-        # find the clause that mentions this unit
+        # Find the clause that mentions this unit. Stop the window at a comma/semicolon so
+        # one unit's rule does not leak into the next ("x 目标 C，K 减 273.15" would
+        # otherwise give C the K offset too).
         m = _tok(u).search(sent)
         start = max(0, m.start() - 40)
-        clause = sent[start:m.start() + 80]
+        window = sent[start:m.start() + 80]
+        clause = re.split(r'[，,；;]', window)[0] if re.search(r'[，,；;]', window) else window
+        # keep the part of the clause that actually contains the unit token
+        if _tok(u).search(clause) is None:
+            clause = window
         o = _CONV_HINT.search(clause)
         if o:
-            # "减 273.15" = subtract -> b negative
             conv[u] = [1, -abs(float(o.group(1)))]
             continue
         k = _CONV_MULT.search(clause)
@@ -311,6 +317,16 @@ def parse_dictionary_plan(dictionary_text, header, rows):
             rule['bounds'] = bounds
         if unknown:
             rule['undetermined_units'] = unknown
+        # Spelling variants of a declared unit ("ug/mL" vs "μg/mL", "mg/l" vs "mg/L")
+        # are aliases, not unknown units — map them so valid readings are not quarantined.
+        try:
+            from unit_alias import aliases_for, observed_unit_values
+            obs = observed_unit_values(rows, header, unit_col)
+            al = aliases_for(list(units), obs, notes)
+            if al:
+                rule['aliases'] = al
+        except Exception:  # noqa: BLE001
+            pass
 
         # Long-table layout: one measurement column whose meaning varies with a companion
         # column ("printed 是汇总浓度或标准差", "mean 范围 [0,20]、SD 范围 [0,2]"). Two levels
