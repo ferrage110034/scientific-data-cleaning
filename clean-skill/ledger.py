@@ -38,7 +38,16 @@ def rows(path, plan):
         # was built from, so lookups by column name resolve.
         rename = {k: cleanup.get(k, k) for k in keys}
         for i, row in enumerate(reader, 1):
-            require(None not in row and None not in row.values(), f'{path.name}: bad width at {i}')
+            # A ragged row (one column short or long) is a *data-quality finding*, not a
+            # reason to abort the whole table: pad short rows with "" and fold extras
+            # under a synthetic column so nothing is silently lost.
+            if None in row or None in row.values():
+                extra = row.pop(None, None) if None in row else None
+                row = {k: ('' if v is None else v) for k, v in row.items() if k is not None}
+                if extra:
+                    row['__extra__'] = '|'.join(str(x) for x in extra)
+                yield {'__ragged_row__': str(i), **{rename.get(k, k): v for k, v in row.items()}}
+                continue
             yield {rename.get(k, k): v for k, v in row.items()}
 
 
@@ -147,7 +156,20 @@ def collect(root, plan):
             if not r[col].strip():
                 missing_joins.append(col)
         rid = r[plan['id']] if plan.get('id') else str(pos)
-        require(rid.strip() and rid not in seen, 'Duplicate source ID: use a unique row locator, not the business key')
+        # A duplicate source ID is a *primary-key conflict*: report it, but do not abort
+        # the table. Rename the colliding record so both rows survive in the ledger and
+        # mark it, instead of crashing the whole case on the first collision.
+        key_conflict = False
+        if not rid.strip():
+            rid = str(pos)
+            key_conflict = True
+        if rid in seen:
+            key_conflict = True
+            base = rid
+            n = 1
+            while rid in seen:
+                n += 1
+                rid = '%s#%d' % (base, n)
         seen.add(rid)
         for spec in plan['measures']:
             field = spec['value']
@@ -163,6 +185,8 @@ def collect(root, plan):
                        rule=plan['source'], converted=False, reformatted=False, winner='',
                        priority=int(r[plan['priority']]) if plan.get('priority') and not missing_joins else 0,
                        compare=[r[k] for k in plan.get('compare',[])])
+            if key_conflict:
+                rec['id_conflict'] = True
             if not rule:
                 state, action = 'unknown_metric','review'
             else:
