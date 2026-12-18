@@ -1,0 +1,442 @@
+"""Derive a cleaning plan from the case's own dictionary / work order.
+
+The platform supplies a data table plus a dictionary (markdown or JSON) and a work
+order; it does **not** supply this skill's internal `plan` structure. This module
+builds a defensible plan from what the materials actually say, and records what was
+inferred versus what was left undetermined, so a run without an explicit plan still
+produces an honest ledger instead of crashing.
+
+Design stance: when the dictionary does not state a rule, the column is *not*
+silently treated as a quantity. It is either (a) recognised as an identifier /
+label column and excluded from measurement, or (b) admitted as a measurement with
+an explicit "conversion unknown -> identity, flagged" note. Guessing a physical
+conversion from a unit name alone (e.g. assuming K->C) is never done.
+"""
+import json
+import os
+import re
+
+DEFAULT_MISSING = ['', 'NA', 'N/A', 'na', 'n/a', 'ND', 'nd', '-', '--', 'null', 'NULL']
+
+_SENT_SPLIT = re.compile(r'[。\n;；]+')
+
+# Columns that are identifiers/labels, not measurements.
+_ID_NAME = re.compile(r'(?:^id$|row_?id$|^rid$|序号|主键|^source$|^ref$|locator|^note$|备注)', re.I)
+_UNIT_NAME = re.compile(r'(?:^unit$|^units$|^u$|_unit$|unit$|单位|量纲|scale$)', re.I)
+_LABEL_NAME = re.compile(r'(?:panel|period|group|batch|site|species|class|region|运行|分组|批次)', re.I)
+
+# Unit families whose members are genuinely convertible, and the known offsets.
+# Only used when the dictionary explicitly mentions the conversion quantity.
+_CONV_HINT = re.compile(r'(?:减|减去|subtract|offsets?|offset by)\s*(-?\d+(?:\.\d+)?)', re.I)
+_CONV_MULT = re.compile(r'(?:乘|乘以|times|multiply by)\s*(\d+(?:\.\d+)?)', re.I)
+_IDENTITY_HINT = re.compile(r'(?:不变|相同|same|identity|no change|不换算)', re.I)
+
+
+def _read_text(path):
+    return open(path, encoding='utf-8-sig', errors='replace').read()
+
+
+def _tok(name):
+    return re.compile(r'(?<![A-Za-z0-9_])' + re.escape(name) + r'(?![A-Za-z0-9_])', re.I)
+
+
+def _find_target(sent):
+    m = re.search(r'(?:目标|target)\s*(?:为|是)?\s*([^\s，。,；;、]+)', sent, re.I)
+    return m.group(1).strip() if m else None
+
+
+def _find_bounds(sent):
+    m = re.search(r'(?:允许|范围|区间|allowed|bounds?|limits?)\s*[:：]?\s*\[\s*'
+                  r'(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*\]', sent, re.I)
+    if not m:
+        return None
+    lo, hi = float(m.group(1)), float(m.group(2))
+    return [lo, hi] if lo <= hi else None
+
+
+def _unit_tokens_in(sent, unit_values):
+    """Which of the dictionary's unit tokens actually appear in this sentence."""
+    return [u for u in unit_values if u and _tok(u).search(sent)]
+
+
+def _conversion_for(sent, unit_values):
+    """Map unit -> [a,b] only when the sentence states the transformation for it."""
+    conv = {}
+    hits = _unit_tokens_in(sent, unit_values)
+    off = _CONV_HINT.search(sent)
+    mul = _CONV_MULT.search(sent)
+    ident = _IDENTITY_HINT.search(sent)
+    for u in hits:
+        # find the clause that mentions this unit
+        m = _tok(u).search(sent)
+        start = max(0, m.start() - 40)
+        clause = sent[start:m.start() + 80]
+        o = _CONV_HINT.search(clause)
+        if o:
+            # "减 273.15" = subtract -> b negative
+            conv[u] = [1, -abs(float(o.group(1)))]
+            continue
+        k = _CONV_MULT.search(clause)
+        if k:
+            conv[u] = [float(k.group(1)), 0]
+            continue
+        if _IDENTITY_HINT.search(clause):
+            conv[u] = [1, 0]
+    if not conv:
+        # sentence-level fallback, applied only when exactly one unit is named
+        if len(hits) == 1 and off:
+            conv[hits[0]] = [1, -abs(float(off.group(1)))]
+        elif len(hits) == 1 and mul:
+            conv[hits[0]] = [float(mul.group(1)), 0]
+        elif len(hits) == 1 and ident:
+            conv[hits[0]] = [1, 0]
+    return conv
+
+
+def detect_columns(header, rows, dictionary_text):
+    """Return (unit_cols, id_col, label_cols, measure_cols).
+
+    A table can carry more than one unit column (e.g. ``T_unit`` for temperatures and
+    ``scale`` for a percentage yield). Treating the first unit column as *the* unit
+    column silently applies K/C conversions to a yield in ``fraction``. So every
+    unit-like column is collected, and each measurement is paired with the unit column
+    its own dictionary sentence names.
+    """
+    unit_cols = [c for c in header if _UNIT_NAME.search(c)]
+    id_col = next((c for c in header if _ID_NAME.search(c)), None)
+
+    label_cols = set()
+    for c in header:
+        if c in unit_cols or c == id_col:
+            continue
+        j = header.index(c)
+        vals = [str(r[j]).strip() for r in rows if str(r[j]).strip() != '']
+        if not vals:
+            continue
+        numeric = sum(1 for v in vals if _is_num(v))
+        if _LABEL_NAME.search(c) or (numeric / len(vals)) < 0.5:
+            label_cols.add(c)
+
+    measure_cols = [c for c in header
+                    if c not in label_cols and c not in unit_cols and c != id_col]
+    return unit_cols, id_col, label_cols, measure_cols
+
+
+def _unit_col_for(col, context, header, unit_cols):
+    """Pick the unit column that this measurement's dictionary sentence refers to."""
+    if not unit_cols:
+        return None
+    mentioned = [u for u in unit_cols if _tok(u).search(context)]
+    if len(mentioned) == 1:
+        return mentioned[0]
+    if len(mentioned) > 1:
+        # prefer the one named closest to the column's own name in the text
+        m = _tok(col).search(context)
+        pos = m.start() if m else 0
+        def dist(u):
+            mm = _tok(u).search(context)
+            return abs((mm.start() if mm else 0) - pos)
+        return min(mentioned, key=dist)
+    # 2 unit columns but the sentence names neither: if there are as many unit columns
+    # as measurement columns the pairing is ambiguous, so leave it to the caller to flag.
+    return None
+
+
+def _is_num(v):
+    """True if the cell parses as a number, tolerating a comma decimal separator.
+
+    Dictionaries with ``decimal=","`` store values as ``33,3``; treating those as
+    non-numeric would class the only real measurement column as a label.
+    """
+    s = str(v).strip().replace('\u2212', '-')
+    if not s:
+        return False
+    for cand in (s, s.replace(',', '.')):
+        try:
+            float(cand)
+            return True
+        except (TypeError, ValueError):
+            continue
+    return False
+
+
+def parse_dictionary_plan(dictionary_text, header, rows):
+    """Build a plan dict from dictionary prose. Returns (plan|None, notes)."""
+    notes = []
+    sents = [s.strip() for s in _SENT_SPLIT.split(dictionary_text) if s.strip()]
+    unit_cols, id_col, label_cols, measure_cols = detect_columns(header, rows, dictionary_text)
+
+    def values_of(col):
+        j = header.index(col)
+        return sorted({str(r[j]).strip() for r in rows if str(r[j]).strip()})
+
+    # each metric may pair with its own unit column; fall back to the only one when unambiguous
+    default_unit_col = unit_cols[0] if len(unit_cols) == 1 else None
+
+    metrics, measures = {}, []
+    for col in measure_cols:
+        hit_idx = [i for i, s in enumerate(sents) if _tok(col).search(s)]
+        if not hit_idx:
+            # no dictionary sentence -> still a measurement, but rules are undetermined
+            uc = default_unit_col
+            target = col
+            units = {target: [1, 0]}
+            metrics[col] = {'target': target, 'units': units, 'source': 'dictionary:unstated',
+                            'missing': {t: ('blank' if not str(t).strip() else 'not_reported')
+                                        for t in DEFAULT_MISSING}}
+            measures.append({'value': col, 'metric': col,
+                             **({'unit_col': uc} if uc else {'unit': target})})
+            notes.append('%s: no dictionary sentence found; treated as unitless identity and flagged' % col)
+            continue
+
+        # Dictionaries are written in clauses: the column's sentence names the target and
+        # bounds, while its unit conversions often live in the following sentences of the
+        # same numbered rule (e.g. "A2. T_avg ... 目标 °C" then "K 的绝对温度减 273.15").
+        # Include the neighbouring clauses up to the next numbered rule so conversions are seen.
+        lo = min(hit_idx)
+        hi = max(hit_idx)
+        start = lo
+        while start > 0 and not re.match(r'^\s*[A-Z]?\d+[.、)]', sents[start]):
+            start -= 1
+        end = hi + 1
+        while end < len(sents) and not re.match(r'^\s*[A-Z]?\d+[.、)]', sents[end]):
+            end += 1
+        context = ' '.join(sents[start:end])
+
+        unit_col = _unit_col_for(col, context, header, unit_cols) or default_unit_col
+        unit_values = values_of(unit_col) if unit_col else []
+
+        # Bounds and the target unit belong to the *sentence that names this column*.
+        # A numbered rule block can describe several columns (T_avg then T_sd), so
+        # taking bounds from the whole block would give T_sd the T_avg range.
+        own = ' '.join(sents[i] for i in hit_idx)
+        target = _find_target(own) or _find_target(context)
+        bounds = _find_bounds(own) or _find_bounds(context)
+        conv = _conversion_for(context, unit_values)
+
+        cand = list(unit_values) if unit_col else []
+        if target and target not in cand:
+            cand.append(target)
+        if not cand:
+            cand = [col]
+        target = target or cand[0]
+
+        units = {}
+        for u in cand:
+            units[u] = conv.get(u, [1, 0])
+        # The target unit must always map to itself: an offset that was inferred for the
+        # target token belongs to the *other* unit's conversion, not to the target.
+        units[target] = [1, 0]
+        if target in conv and conv[target] != [1, 0]:
+            # Only apply the offset to units the dictionary actually talks about in the same
+            # context; a unit it never mentions must stay quarantined, not inherit the offset.
+            for u in list(units):
+                if u != target and units[u] == [1, 0] and _tok(u).search(context):
+                    units[u] = conv[target]
+            notes.append('%s: offset %s applies to non-target units only (target %s maps to itself)'
+                         % (col, conv[target], target))
+
+        # A unit the dictionary never states a conversion for is *removed* from the rule's
+        # unit table, so the engine quarantines those cells as unknown_unit. Putting an
+        # undeclared unit in with an identity conversion would silently accept a value the
+        # work order says is not convertible (e.g. an °F reading in a K/°C column).
+        unknown = [u for u in cand if u != target and u not in conv]
+        for u in unknown:
+            units.pop(u, None)
+
+        # Interval quantities (sd, se, sem, range, difference) do not take an additive offset.
+        if re.search(r'(?:^|[_\s])(sd|std|se|sem|range|diff|delta|iqr)(?:$|[_\s])', col, re.I):
+            for u in units:
+                units[u] = [units[u][0], 0]
+            notes.append('%s: interval quantity detected; additive offset removed (scale-only conversion)' % col)
+
+        rule = {'target': target, 'units': units, 'source': 'dictionary:' + col,
+                'missing': {t: ('blank' if not str(t).strip() else 'not_reported') for t in DEFAULT_MISSING}}
+        if bounds:
+            rule['bounds'] = bounds
+        if unknown:
+            rule['undetermined_units'] = unknown
+        metrics[col] = rule
+        measures.append({'value': col, 'metric': col,
+                         **({'unit_col': unit_col} if unit_col else {'unit': target})})
+        if not bounds:
+            notes.append('%s: no explicit allowed range; range check skipped' % col)
+        if unknown:
+            notes.append('%s: conversion not stated for %s; those cells are quarantined as unknown_unit'
+                         % (col, unknown))
+
+    if not metrics:
+        return None, notes + ['dictionary did not identify any measurement column']
+
+    key = [id_col] if id_col else ([header[0]] if header else [])
+    if not id_col:
+        notes.append('no id column declared; using %s as record key (confirm against the work order)' % (key[0] if key else 'n/a'))
+
+    plan = {'source': 'dictionary-derived', 'key': key, 'measures': measures,
+            'metrics': metrics, 'unit_cols': unit_cols, 'id_col': id_col,
+            'label_cols': sorted(label_cols), 'notes': notes,
+            'missing': {t: 'not_reported' for t in DEFAULT_MISSING}}
+    if id_col:
+        # the engine takes the rid column from plan['id']
+        plan['id'] = id_col
+    # NOTE: deliberately no 'records' key. ledger.collect() prefers an inline
+    # 'records' table over 'file'; an empty list there would silently read zero rows.
+    return plan, notes
+
+
+def _plan_from_json_dict(dj, header, rows, notes):
+    """JSON dictionaries (dialect/key/fields/rules) -> plan.
+
+    The dictionary's ``fields`` text tells what each column *is*. A percentage
+    metric is written as "公布占比"; its numerator/denominator ("分子"/"分母") are
+    supporting counts, not separate measurements, so they must not become metrics.
+    """
+    unit_cols, id_col, label_cols, measure_cols = detect_columns(header, rows, json.dumps(dj))
+    unit_col = unit_cols[0] if unit_cols else None
+    fields = dj.get('fields') or {}
+    rules = dj.get('rules') or {}
+
+    def role_of(col):
+        desc = str(fields.get(col, ''))
+        if re.search(r'分子|numerator', desc, re.I):
+            return 'numerator'
+        if re.search(r'分母|denominator', desc, re.I):
+            return 'denominator'
+        if re.search(r'占比|比例|百分比|share|rate|percent', desc, re.I):
+            return 'rate'
+        if re.search(r'标度|scale', desc, re.I):
+            return 'scale'
+        if re.search(r'标识|定位|ref|证据', desc, re.I):
+            return 'ref'
+        return 'value'
+
+    roles = {c: role_of(c) for c in header}
+    # a column is a metric if it is a measurement column and not a numerator/denominator/scale/ref
+    measure_cols = [c for c in measure_cols if roles.get(c) not in ('numerator', 'denominator', 'scale', 'ref')]
+    # if the ONLY numeric-looking column left is the rate, keep it; otherwise keep all non-support columns
+    rate_cols = [c for c in measure_cols if roles.get(c) == 'rate']
+
+    to_pct = rules.get('to_percent') or {}
+    d = dj.get('dialect') or {}
+    b = rules.get('bounds')
+    metrics, measures = {}, []
+    for col in measure_cols:
+        if to_pct:
+            units = {k: [float(v), 0] for k, v in to_pct.items()}
+            target = next(iter(units))
+            units.setdefault(target, [1, 0])
+        else:
+            units = {col: [1, 0]}
+            target = col
+        rule = {'target': target, 'units': units, 'source': 'dictionary:' + col,
+                'missing': {t: ('blank' if not str(t).strip() else 'not_reported') for t in DEFAULT_MISSING}}
+        # the engine reads the decimal separator per metric rule, not from the plan top level
+        if d.get('decimal'):
+            rule['decimal'] = d['decimal']
+        if isinstance(b, list) and len(b) == 2:
+            rule['bounds'] = [float(b[0]), float(b[1])]
+        tol = rules.get('tolerance_percentage_points')
+        num_col = next((c for c in header if roles.get(c) == 'numerator'), None)
+        den_col = next((c for c in header if roles.get(c) == 'denominator'), None)
+        if tol is not None and num_col and den_col:
+            rule['ratio'] = {'numerator': num_col, 'denominator': den_col,
+                             'scale': 100, 'tolerance': str(tol), 'keep_unverified': True}
+        metrics[col] = rule
+        measures.append({'value': col, 'metric': col,
+                         **({'unit_col': unit_col} if unit_col else {'unit': target})})
+        if num_col or den_col:
+            notes.append('%s: numerator/denominator columns (%s/%s) are supporting counts, not metrics'
+                         % (col, num_col, den_col))
+
+    d = dj.get('dialect') or {}
+    # The dictionary's declared key is authoritative for record identity: it names a
+    # column (e.g. "cell") that is a business key, not a label, even though its values
+    # are strings. Using "ref" (the source locator) as the id would rename every record.
+    declared_key = dj.get('key')
+    key = declared_key or ([id_col] if id_col else header[:1])
+    plan = {'source': 'dictionary-json', 'key': list(key), 'measures': measures,
+            'metrics': metrics, 'unit_cols': unit_cols, 'id_col': id_col,
+            'label_cols': sorted(label_cols),
+            'delimiter': d.get('delimiter'), 'decimal': d.get('decimal'),
+            'encoding': d.get('encoding')}
+    if declared_key and len(declared_key) == 1:
+        # The engine's rid column is plan['id']. A declared key is a business key, so use
+        # it as the record identity too (otherwise rid falls back to the row number and
+        # 'ref' - the source locator - would be picked instead).
+        plan['id'] = declared_key[0]
+        plan['id_col'] = declared_key[0]
+    if not metrics:
+        return None, notes + ['JSON dictionary did not identify any measurement column']
+    return plan, notes
+
+
+def plan_from_case_files(case, base_dir):
+    """Build a plan from the case's own data + dictionary. Returns (plan|None, notes)."""
+    notes = []
+    data_name = case.get('data') or case.get('dataset') or case.get('table')
+    if not data_name:
+        nested = case.get('dataset') or {}
+        if isinstance(nested, dict):
+            data_name = nested.get('data') or nested.get('path')
+    if not data_name:
+        return None, ['case has no data file reference']
+
+    # Locate the dictionary FIRST: a JSON dictionary declares its dialect (e.g. a
+    # semicolon delimiter and comma decimal), and we must read the table the same way
+    # or the very first row fails with "bad width".
+    dict_path = None
+    for key_name in ('dictionary', 'dictionaries', 'workorder', 'work_order'):
+        v = case.get(key_name)
+        if isinstance(v, str):
+            dict_path = v
+            break
+        if isinstance(v, list) and v and isinstance(v[0], str):
+            dict_path = v[0]
+            break
+    if dict_path is None:
+        for name in ('dictionary.md', 'dictionary.json', 'workorder.md', 'work_order.md', 'dictionary.txt'):
+            if os.path.exists(os.path.join(base_dir, name)):
+                dict_path = name
+                break
+    if not dict_path:
+        return None, ['no dictionary file found; cannot derive per-field rules']
+
+    path = dict_path if os.path.isabs(dict_path) else os.path.join(base_dir, dict_path)
+    if not os.path.exists(path):
+        return None, ['dictionary file not found: %s' % dict_path]
+
+    text = _read_text(path)
+    ext = os.path.splitext(path)[1].lower()
+
+    # dialect from the dictionary (JSON) or from the data file's own extension
+    prog = {'encoding': 'utf-8-sig',
+            'delimiter': '\t' if str(data_name).lower().endswith('.tsv') else ','}
+    if ext == '.json':
+        try:
+            dj = json.loads(text)
+        except Exception:  # noqa: BLE001
+            return None, ['dictionary JSON unparsable']
+        d = dj.get('dialect') or {}
+        if d.get('delimiter'):
+            prog['delimiter'] = d['delimiter']
+        if d.get('encoding'):
+            prog['encoding'] = 'utf-8-sig' if str(d['encoding']).lower() in ('utf-8', 'utf8') else d['encoding']
+
+    try:
+        from pathlib import Path as _Path
+        from ledger import rows as _rows
+        dpath = data_name if os.path.isabs(data_name) else os.path.join(base_dir, data_name)
+        recs = list(_rows(_Path(dpath), prog))
+        if not recs:
+            return None, ['data table is empty']
+        header = list(recs[0].keys())
+        body = [[r.get(h, '') for h in header] for r in recs]
+    except Exception as exc:  # noqa: BLE001
+        return None, ['could not read data table for inference: %s' % exc]
+
+    if ext == '.json':
+        return _plan_from_json_dict(dj, header, body, notes)
+
+    plan, more = parse_dictionary_plan(text, header, body)
+    notes.extend(more)
+    return plan, notes
