@@ -18,7 +18,7 @@ import re
 
 DEFAULT_MISSING = ['', 'NA', 'N/A', 'na', 'n/a', 'ND', 'nd', '-', '--', 'null', 'NULL']
 
-_SENT_SPLIT = re.compile(r'[。\n;；]+')
+_SENT_SPLIT = re.compile(r'[。\n;；]+|(?<=[.!?])\s+')
 
 # Columns that are identifiers/labels, not measurements.
 _ID_NAME = re.compile(r'(?:^id$|row_?id$|^rid$|序号|主键|^source$|^ref$|locator|^note$|备注)', re.I)
@@ -41,13 +41,34 @@ def _tok(name):
 
 
 def _find_target(sent):
-    m = re.search(r'(?:目标|target)\s*(?:为|是)?\s*([^\s，。,；;、]+)', sent, re.I)
-    return m.group(1).strip() if m else None
+    # "目标 °C"、"target C"、"target unit C" (the filler word 'unit' must not become the unit)
+    m = re.search(r'(?:目标|target)\s*(?:为|是|unit|units|单位)?\s*[:：]?\s*([^\s，。,；;、]+)', sent, re.I)
+    if m:
+        tok = m.group(1).strip()
+        if tok.lower() not in ('unit', 'units', '单位', 'the', 'a', 'an'):
+            return tok
+    # Chinese dictionaries also write "单位 kg" / "单位是 kg" / "单位为 kg" /
+    # "单位：kg" without the 目标/target keyword.
+    m = re.search(r'单位\s*(?:为|是|[:：])?\s*([A-Za-z°%μ][^\s，。,；;、]{0,12})', sent)
+    if m:
+        tok = m.group(1).strip()
+        if tok.lower() not in ('unit', 'units', '单位'):
+            return tok
+    # "unit: kg" / "unit = kg" in English prose
+    m = re.search(r'\bunits?\s*(?:is|are|=|:)?\s*([^\s，。,；;、]{1,12})', sent, re.I)
+    if m:
+        tok = m.group(1).strip()
+        if tok.lower() not in ('unit', 'units', 'unitless'):
+            return tok
+    return None
 
 
 def _find_bounds(sent):
-    m = re.search(r'(?:允许|范围|区间|allowed|bounds?|limits?)\s*[:：]?\s*\[\s*'
-                  r'(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*\]', sent, re.I)
+    # allow a few filler words between the keyword and the bracket:
+    # "允许 [-50,80]"、"范围 [0,25]"、"allowed range [0, 100]"、"bounds: [0,100]"
+    m = re.search(r'(?:允许|范围|区间|allowed|bounds?|limits?|range)'
+                  r'[^\[\]\n]{0,16}?'
+                  r'\[\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*\]', sent, re.I)
     if not m:
         return None
     lo, hi = float(m.group(1)), float(m.group(2))
@@ -192,14 +213,25 @@ def parse_dictionary_plan(dictionary_text, header, rows):
         # Dictionaries are written in clauses: the column's sentence names the target and
         # bounds, while its unit conversions often live in the following sentences of the
         # same numbered rule (e.g. "A2. T_avg ... 目标 °C" then "K 的绝对温度减 273.15").
-        # Include the neighbouring clauses up to the next numbered rule so conversions are seen.
+        # A conversion sentence can also sit *after* the next numbered rule (when one rule
+        # block defines two columns and a shared conversion follows them both), so keep
+        # extending past numbered headers until we have seen at least one conversion rule
+        # or we exhaust the dictionary. Bounds still come from the column's own sentence.
         lo = min(hit_idx)
         hi = max(hit_idx)
         start = lo
         while start > 0 and not re.match(r'^\s*[A-Z]?\d+[.、)]', sents[start]):
             start -= 1
         end = hi + 1
-        while end < len(sents) and not re.match(r'^\s*[A-Z]?\d+[.、)]', sents[end]):
+        while end < len(sents):
+            if re.match(r'^\s*[A-Z]?\d+[.、)]', sents[end]):
+                # look ahead: a conversion sentence after this header belongs to the block
+                probe = ' '.join(sents[start:end])
+                if _conversion_for(probe, (values_of(default_unit_col) if default_unit_col else [])):
+                    break
+                # conversion not yet seen -> include this header's sentence and go on
+                end += 1
+                continue
             end += 1
         context = ' '.join(sents[start:end])
 
@@ -218,7 +250,12 @@ def parse_dictionary_plan(dictionary_text, header, rows):
         if target and target not in cand:
             cand.append(target)
         if not cand:
-            cand = [col]
+            # No unit column and the dictionary names no target unit: the metric is
+            # unitless. Use a readable target that is NOT the column name (a target equal
+            # to the column name makes the rule look like a real unit and hides the gap).
+            cand = ['unitless']
+            notes.append('%s: no unit column and no target unit in the dictionary; '
+                         'treated as unitless and flagged' % col)
         target = target or cand[0]
 
         units = {}
@@ -245,7 +282,12 @@ def parse_dictionary_plan(dictionary_text, header, rows):
             units.pop(u, None)
 
         # Interval quantities (sd, se, sem, range, difference) do not take an additive offset.
-        if re.search(r'(?:^|[_\s])(sd|std|se|sem|range|diff|delta|iqr)(?:$|[_\s])', col, re.I):
+        # Detect them from the column name *or* its dictionary sentence ("标准差"/"standard
+        # deviation"/"spread"/"range"): a column called `b` may be a standard deviation
+        # without any sd token in its name.
+        if (re.search(r'(?:^|[_\s])(sd|std|se|sem|range|diff|delta|iqr)(?:$|[_\s])', col, re.I)
+                or re.search(r'标准差|标准误|极差|极距|跨度|相差|差值|偏差|standard deviation|std\.? dev|'
+                             r'standard error|\bsem\b|\bspread\b|interquartile|\biqr\b', own, re.I)):
             for u in units:
                 units[u] = [units[u][0], 0]
             notes.append('%s: interval quantity detected; additive offset removed (scale-only conversion)' % col)
