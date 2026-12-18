@@ -525,13 +525,26 @@ def plan_from_case_files(case, base_dir):
         if d.get('encoding'):
             prog['encoding'] = 'utf-8-sig' if str(d['encoding']).lower() in ('utf-8', 'utf8') else d['encoding']
 
+    # Chinese lab exports are often GBK/GB18030; reading them as utf-8 raises on the
+    # first non-UTF-8 byte and the whole case dies. Sniff a working encoding first.
+    try:
+        from encoding_detect import sniff_encoding
+        dpath_enc = data_name if os.path.isabs(data_name) else os.path.join(base_dir, data_name)
+        enc, enc_ok = sniff_encoding(dpath_enc)
+        if enc_ok and enc and prog.get('encoding') in (None, 'utf-8-sig', 'utf-8'):
+            prog['encoding'] = enc
+            if enc not in ('utf-8-sig', 'utf-8'):
+                notes.append('table encoding sniffed as %s' % enc)
+    except Exception:  # noqa: BLE001
+        pass
+
     # A markdown dictionary usually states no dialect, so sniff the delimiter from the
     # table itself: a semicolon- or tab-separated file read as comma becomes one giant
     # column and the dictionary then matches no measurement column at all.
     if not dict_says_delim:
         try:
             dpath0 = data_name if os.path.isabs(data_name) else os.path.join(base_dir, data_name)
-            sample = open(dpath0, encoding='utf-8-sig', errors='replace').read(4096)
+            sample = open(dpath0, encoding=prog.get('encoding', 'utf-8-sig'), errors='replace').read(4096)
             cand = {}
             for sep in (',', ';', '\t'):
                 first = sample.splitlines()[0] if sample.splitlines() else ''
