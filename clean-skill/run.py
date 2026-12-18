@@ -14,7 +14,7 @@ from qc_stats import data_quality_from_ledger as qc_quality
 from qc_figures import emit_qc_figures
 from plan_from_case import plan_from_case_files as derive_plan
 
-SKILL_VERSION = '1.2.6'
+SKILL_VERSION = '1.2.7'
 
 
 def digest(p):
@@ -187,9 +187,11 @@ def execute(case_path, config, out):
                 evidence=evidence,change_log='audit.jsonl',uncertainty=uncertain,quality=qc,
                 statistics=statistics,data_quality=data_quality,
                 main_result={'primary':'cleaned.csv','cleaned_table':'cleaned.csv','ledger':'cells.csv','report':'report.md'},files=outputs,notes=['Source and candidate values preserved; no imputation.'],
-                rendering={'backend':'pillow','ok':bool(charts),'status':'ok' if charts else 'not_attempted',
-                           'previews':[c['file'] for c in charts],
-                           'notes':'QC figures (missing-rate and action distribution) rendered as real PNG'},
+                rendering={'backend':'pillow' if any(c.get('png') for c in charts) else 'svg-only',
+                           'ok':bool(charts),'status':'ok' if charts else 'not_attempted',
+                           'previews':([c['png'] for c in charts if c.get('png')]
+                                       or [c['file'] for c in charts]),
+                           'notes':'QC figures (missing-rate and action distribution) rendered as PNG; SVG also written'},
                 provenance={'inputs':sources,'python':platform.python_version(),
                             'skill':'research-data-cleaning','version':SKILL_VERSION,
                             'replay':'python -B run.py inputs/case.json --plan plan.json --out replay'})
