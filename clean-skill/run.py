@@ -11,10 +11,11 @@ from pathlib import Path
 from ledger import adjudicate, collect, csv_out, dump, load, require, summarize
 from qc_stats import statistics_from_ledger as qc_statistics
 from qc_stats import data_quality_from_ledger as qc_quality
+from qc_stats import chart_selection as qc_chart_selection
 from qc_figures import emit_qc_figures
 from plan_from_case import plan_from_case_files as derive_plan
 
-SKILL_VERSION = '1.2.7'
+SKILL_VERSION = '1.2.8'
 
 
 def digest(p):
@@ -186,6 +187,7 @@ def execute(case_path, config, out):
     result=dict(case_id=case['case_id'],status='partial' if uncertain else 'ok',sources=sources,
                 evidence=evidence,change_log='audit.jsonl',uncertainty=uncertain,quality=qc,
                 statistics=statistics,data_quality=data_quality,
+                chart_selection=qc_chart_selection(statistics,data_quality),
                 main_result={'primary':'cleaned.csv','cleaned_table':'cleaned.csv','ledger':'cells.csv','report':'report.md'},files=outputs,notes=['Source and candidate values preserved; no imputation.'],
                 rendering={'backend':'pillow' if any(c.get('png') for c in charts) else 'svg-only',
                            'ok':bool(charts),'status':'ok' if charts else 'not_attempted',
