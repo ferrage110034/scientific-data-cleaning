@@ -355,6 +355,27 @@ def main():
               'ratio prose: no tolerance stated -> rule refused (not invented)')
         print('ratio prose: formula+tolerance inferred, missing tolerance refused')
 
+        # --- unit spelling variants are aliases, not unknown units ---
+        # A dictionary that declares μg/mL while the table writes ug/mL or UG/ML must
+        # still accept those readings; quarantining them would discard valid data.
+        pl, _ = infer('rid,v,u\n1,5,ug/mL\n2,6,μg/mL\n3,7,UG/ML\n',
+                      'v 为浓度，目标 mg/L，μg/mL 与 mg/L 等值。\n')
+        rule_v = pl['metrics']['v']
+        check('μg/mL' in rule_v['units'], 'alias: declared μg/mL stays a unit')
+        check(rule_v.get('aliases', {}).get('ug/mL') == 'μg/mL',
+              'alias: ascii ug/mL maps to the declared μg/mL')
+        check(rule_v.get('aliases', {}).get('UG/ML') == 'μg/mL',
+              'alias: upper-case UG/ML maps to the declared μg/mL')
+        check(rule_v['units'].get('μg/mL') == [1, 0],
+              'alias: 等值 wording yields an identity conversion')
+
+        # --- a conversion clause must not leak across units in the same sentence ---
+        from plan_from_case import _conversion_for
+        cv = _conversion_for('x 目标 C，K 减 273.15', ['C', 'K'])
+        check(cv.get('K') == [1, -273.15] and 'C' not in cv,
+              'clause scoping: only K gets the offset, not the target unit C')
+        print('unit aliases and clause-scoped conversions verified')
+
     print('\nALL %d ASSERTIONS PASSED' % asserts)
     return 0
 
