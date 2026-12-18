@@ -151,9 +151,31 @@ def detect_columns(header, rows, dictionary_text):
             continue
         j = header.index(c)
         vals = [str(r[j]).strip() for r in rows if str(r[j]).strip() != '']
+        # A column the dictionary explicitly describes as a measurement ("val 为测量值",
+        # "T_avg 为温度均值") stays a measurement even when every value is NA — an
+        # all-missing column is a *data-quality finding*, not a reason to reclassify it
+        # as a label. The declaration must use a measurement word; "panel 是字符串" or
+        # "source 是原表行位置" do NOT make a column a measurement.
+        measured_desc = re.search(
+            r'(?:为|是)\s*(?:温度|浓度|测量|占比|收率|均值|标准差|数值|含量|速率|浓度值|读数)|'
+            r'(?:is|are)\s+(?:the\s+)?(?:mean|measurement|value|concentration|share|yield|rate|reading)',
+            dictionary_text or '', re.I)
+        declared = bool(measured_desc) and bool(_tok(c).search(dictionary_text or '')) and \
+            bool(re.search(re.escape(c) + r'[^。\n]{0,20}?(?:为|是|is|are)\s*'
+                           r'(?:温度|浓度|测量|占比|收率|均值|标准差|数值|含量|速率|读数|'
+                           r'the\s+)?(?:mean|measurement|value|concentration|share|yield|rate|reading|'
+                           r'温度|浓度|测量|占比|收率|均值|标准差|数值|含量|速率|读数)',
+                           dictionary_text or '', re.I))
         if not vals:
+            if not declared:
+                continue
             continue
         numeric = sum(1 for v in vals if _is_num(v))
+        if declared and (numeric / len(vals)) >= 0.0:
+            # the dictionary named it; only a clearly textual column is still a label
+            if numeric / len(vals) < 0.5 and not re.search(r'[NA０-９\d]', ' '.join(vals[:3])):
+                label_cols.add(c)
+            continue
         if _LABEL_NAME.search(c) or (numeric / len(vals)) < 0.5:
             label_cols.add(c)
 
