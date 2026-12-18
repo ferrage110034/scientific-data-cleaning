@@ -476,6 +476,25 @@ def main():
               'rendering.previews are PNG (not the SVG fallback): %s' % prev)
         print('rendering: previews point at rendered PNG')
 
+        # --- the task statement lists 统计假设 and 图表选择 alongside the cleaning work ---
+        # statistics must carry assumption diagnostics, and the deliverable must say
+        # which chart suits the cleaned structure and why (not a generic "use a bar chart").
+        from qc_stats import chart_selection as _chart_sel
+        sm_stats = sm_res.get('statistics') or {}
+        any_assume = False
+        for _m, _b in (sm_stats.get('by_metric') or {}).items():
+            if 'assumptions' in _b:
+                any_assume = True
+                break
+        check(any_assume, 'statistics: per-metric assumption diagnostics present')
+        check('assumption_summary' in sm_stats, 'statistics: assumption summary present')
+        cs = _chart_sel(sm_stats, sm_res.get('data_quality'))
+        check(bool(cs), 'chart_selection: recommendations produced')
+        check(all(c.get('why') for c in cs), 'chart_selection: every recommendation has a reason')
+        check(any('not' in c for c in cs), 'chart_selection: rejected alternatives are stated')
+        check('chart_selection' in sm_res, 'chart_selection exposed on result.json')
+        print('statistics assumptions + chart selection present with reasons')
+
     print('\nALL %d ASSERTIONS PASSED' % asserts)
     return 0
 
