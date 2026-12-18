@@ -15,7 +15,7 @@ from qc_stats import chart_selection as qc_chart_selection
 from qc_figures import emit_qc_figures
 from plan_from_case import plan_from_case_files as derive_plan
 
-SKILL_VERSION = '1.2.8'
+SKILL_VERSION = '1.2.9'
 
 
 def digest(p):
