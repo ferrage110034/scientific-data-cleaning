@@ -288,6 +288,33 @@ def main():
               'infer: no stated unit yields "unitless" rather than echoing the column name')
         print('inference robustness: 9 probes pass across english/chinese/edge phrasings')
 
+        # --- table-shape robustness: real exports differ in dialect and header padding ---
+        # A semicolon/tab table read back with the default comma becomes one column and
+        # every column lookup raises KeyError; a padded header ('val ') never matches the
+        # dictionary name. Both used to fail outright.
+        def run_shape(name, table_text, expect_cells=2):
+            d = tmp / ('shape_' + name)
+            d.mkdir()
+            (d / 't.csv').write_text(table_text, encoding='utf8', newline='')
+            (d / 'dictionary.md').write_text('val 为测量值，目标 unit，范围 [0, 100]。\n', encoding='utf8')
+            (d / 'case.json').write_text(json.dumps(
+                {'case_id': name, 'data': 't.csv', 'dictionary': 'dictionary.md'}), encoding='utf8')
+            out = d / 'out'
+            rc = subprocess.call([sys.executable, '-B', str(ROOT / 'run.py'),
+                                  str(d / 'case.json'), '--out', str(out)],
+                                 cwd=str(ROOT), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            rj = out / 'result.json'
+            check(rj.exists(), 'shape %s: result.json written' % name)
+            q = json.loads(rj.read_text(encoding='utf8')).get('quality') or {}
+            check(q.get('cells') == expect_cells, 'shape %s: %d cells' % (name, expect_cells))
+
+        run_shape('semicolon', 'a;val\n1;2\n')
+        run_shape('tab', 'a\tval\n1\t2\n')
+        run_shape('padded-header', 'a , val \n1,2\n')
+        run_shape('bom-header', '\ufeffa,val\n1,2\n')
+        run_shape('crlf', 'a,val\r\n1,2\r\n')
+        print('table shapes: semicolon, tab, padded header, BOM header, CRLF all processed')
+
     print('\nALL %d ASSERTIONS PASSED' % asserts)
     return 0
 
