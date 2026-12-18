@@ -237,7 +237,32 @@ def main():
         print(json.dumps({'status':result['status'],'cells':result['quality']['cells'],'kept':result['quality']['kept'],'issues':verify(args.out)}))
         return int(result['status']!='ok')
     except Exception as e:
-        print(type(e).__name__+': '+str(e),file=sys.stderr); return 2
+        # The platform requires a structured result even when the run cannot complete.
+        # Write an honest error result (never a fabricated one) instead of dying silently,
+        # so the failure is visible in result.json rather than looking like a missing run.
+        print(type(e).__name__+': '+str(e),file=sys.stderr)
+        try:
+            args.out.mkdir(parents=True,exist_ok=True)
+            case={}
+            try: case=load(args.case)
+            except Exception: pass
+            required=[] 
+            c=case.get('output_contract')
+            if isinstance(c,dict): required=c.get('required_fields') or []
+            elif isinstance(c,list): required=c
+            err={'case_id':case.get('case_id',''),
+                 'status':'error',
+                 'error':type(e).__name__+': '+str(e),
+                 'uncertainty':[type(e).__name__+': '+str(e)],
+                 'sources':[],'evidence':{},'change_log':[],
+                 'provenance':{'python':platform.python_version(),'engine':'clean-skill'}}
+            for f in required if isinstance(required,list) else []:
+                if f not in err:
+                    err[f]=None
+            (args.out/'result.json').write_text(json.dumps(err,ensure_ascii=False,indent=2)+'\n',encoding='utf8')
+        except Exception:
+            pass
+        return 2
 
 
 if __name__=='__main__':
