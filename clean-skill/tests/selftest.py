@@ -1,0 +1,167 @@
+"""Self-test for the research-data-cleaning skill.
+
+Runs the engine end-to-end on three bundled synthetic workorders
+(``tests/fixtures/``) and asserts exact expected outcomes, then checks that the
+new ``statistics`` / ``data_quality`` blocks agree with the ledger and that the
+run is deterministic.
+
+    python -B tests/selftest.py
+
+Exit 0 = all assertions pass. Exit 1 = a check failed (traceback shows which).
+Fixtures are self-made synthetic data, not platform cases or official answers.
+"""
+import csv
+import json
+import sys
+import tempfile
+from decimal import Decimal as D
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+sys.path.insert(0, str(ROOT))
+import run  # noqa: E402
+from ledger import adjudicate, collect, dump, load  # noqa: E402
+from qc_stats import data_quality_from_ledger, statistics_from_ledger  # noqa: E402
+
+FIX = HERE / 'fixtures'
+asserts = 0
+
+
+def check(cond, msg):
+    global asserts
+    asserts += 1
+    if not cond:
+        raise AssertionError(msg)
+
+
+def run_case(key, plan, tmp):
+    src = FIX / key / 'input'
+    folder = tmp / key
+    folder.mkdir()
+    config = tmp / (key + '.json')
+    plan['source'] = 'task.md'
+    dump(config, plan)
+    result = run.execute(src / 'case.json', config, folder)
+    check(result['status'] == 'partial' and run.verify(folder),
+          key + ': nonstandard contract must need adaptation')
+    check(not load(folder / 'contract-check.json')['all_present'],
+          key + ': contract must not self-certify')
+    audit = [json.loads(x) for x in (folder / 'audit.jsonl').read_text(encoding='utf8').splitlines()]
+    return result, audit
+
+
+def rule(unit, units, lo, hi, **kw):
+    return dict(target=unit, units=units, bounds=[lo, hi], source='workorder', **kw)
+
+
+def main():
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+
+        # --- A: wide table, absolute vs interval temperature, fraction yield ---
+        plan_a = dict(source='A workorder', file='table.csv', key=['panel', 'period'],
+                      ref='source', id='row_id',
+                      measures=[dict(value=k, unit_col=u, metric=m) for k, u, m in [
+                          ('T_avg', 'T_unit', 'mean'), ('T_sd', 'T_unit', 'sd'), ('yield', 'scale', 'yield')]],
+                      metrics={
+                          'mean': rule('°C', {'K': [1, '-273.15'], '°C': [1, 0]}, -50, 80, missing={'NA': 'not_reported'}),
+                          'sd': rule('°C', {'K': [1, 0], '°C': [1, 0]}, 0, 25),
+                          'yield': rule('%', {'%': [1, 0], 'fraction': [100, 0]}, 0, 100),
+                      })
+        res_a, aa = run_case('A', plan_a, tmp)
+        qa = res_a['quality']
+        check(qa['cells'] == 21 and qa['kept'] == 14 and qa['missing'] == 2, 'A: cell/kept/missing totals')
+        check([D(r['candidate']) for r in aa if r['action'] == 'keep'] ==
+              list(map(D, '20 2 12.5 -5 1.5 0 0.8 12.5 26.85 0 0 25 1 0.75'.split())),
+              'A: exact retained values')
+        # statistics + data_quality now present and consistent with the ledger
+        check('statistics' in res_a and 'data_quality' in res_a, 'A: statistics/data_quality present')
+        st = res_a['statistics']
+        check(st['n_retained_cells'] == qa['kept'], 'A: statistics basis matches ledger kept count')
+        dq = res_a['data_quality']
+        check(dq['totals']['cells'] == qa['cells'] and dq['totals']['kept'] == qa['kept'],
+              'A: data_quality totals match ledger')
+        check(sum(f['cells'] for f in dq['fields'].values()) == qa['cells'],
+              'A: per-field cells sum to ledger cells')
+        check(all(abs(f['missing_rate']) <= 1 for f in dq['fields'].values()),
+              'A: missing_rate is a valid fraction')
+        print('A: %d cells, %d retained, statistics+data_quality consistent' % (qa['cells'], qa['kept']))
+
+        # --- B: priority/alias de-duplication, stable to input reversal ---
+        bplan = dict(source='B workorder', file='records.tsv', id='rid', ref='ref',
+                     key=['site_id', 'period'], priority='rank', eligible_only=True,
+                     joins=[dict(file='sites.csv', source='site', on='alias', take='site_id',
+                                 fold=True, **{'as': 'site_id'}),
+                            dict(file='editions.csv', source='ref', prefix=':', on='prefix',
+                                 take='priority', **{'as': 'rank'})],
+                     measures=[dict(value='printed', metric_col='stat', unit_col='u')],
+                     metrics={k: rule('mg/L', {'μg/mL': [1, 0], 'mg/L': [1, 0], 'g/L': [1000, 0]},
+                                      0, high, missing={'ND': 'not_detected'})
+                              for k, high in [('mean', 20), ('SD', 2)]})
+        res_b, b = run_case('B', bplan, tmp)
+        qb = res_b['quality']
+        check([r['rid'] for r in b if r['action'] == 'keep'] == 'b02 b03 b05 b09 b10 b12 b15'.split(),
+              'B: exact selected set')
+        check(qb['actions'] == {'keep': 7, 'equivalent': 2, 'superseded': 1, 'conflict': 2,
+                                'review': 2, 'exclude': 1}, 'B: decision histogram')
+        check(res_b['data_quality']['duplicate_groups'] >= 1, 'B: duplicate groups reported')
+        bplan['records'] = [r['source_row'] for r in reversed(b)]
+        rev = collect(FIX / 'B' / 'input', bplan)
+        adjudicate(rev, bplan)
+        check([(x['rid'], x['winner'], x['action']) for x in rev] ==
+              [(x['rid'], x['winner'], x['action']) for x in reversed(b)],
+              'B: winner/action invariant to input order')
+        print('B: %d cells, %d selected, duplicate groups=%d, order-invariant'
+              % (qb['cells'], qb['kept'], res_b['data_quality']['duplicate_groups']))
+
+        # --- C: exact ratio audit, comma decimals, semicolon delimiter ---
+        plan_c = dict(source='C workorder', file='summary.csv', delimiter=';', id='cell',
+                      ref='ref', key=['cell'],
+                      measures=[dict(value='share', metric='rate', unit_col='scale')],
+                      metrics={'rate': rule('%', {'fraction': [100, 0], '%': [1, 0]}, 0, 100,
+                                            decimal=',', missing={'NA': 'missing'},
+                                            ratio={'numerator': 'hits', 'denominator': 'total',
+                                                   'scale': 100, 'tolerance': '0.05',
+                                                   'keep_unverified': True})})
+        res_c, c = run_case('C', plan_c, tmp)
+        qc_ = res_c['quality']
+        check(qc_['comparable'] == 5 and qc_['conflict_rate'] == 0.4 and qc_['missing_rate'] == 2 / 14,
+              'C: comparable/conflict/missing rates')
+        check([r['rid'] for r in c if r['action'] == 'keep'] == 'c01 c05 c09 c10 c11'.split(),
+              'C: exact retained set')
+        check(c[10]['gap'] == '1/20' and c[-1]['gap'] == '51/1000', 'C: exact rational gaps')
+        print('C: %d cells, %d retained, ratio gaps 0.05 vs 0.051' % (qc_['cells'], qc_['kept']))
+
+        # --- statistics / data_quality blocks are pure functions of the ledger ---
+        all_recs = [json.loads(x) for x in (tmp / 'A' / 'audit.jsonl').read_text(encoding='utf8').splitlines()]
+        st2 = statistics_from_ledger(all_recs, res_a['quality'])
+        dq2 = data_quality_from_ledger(all_recs, res_a['quality'])
+        # every metric's n must equal the number of retained cells of that metric
+        for metric, block in st2['by_metric'].items():
+            n_kept = sum(1 for r in all_recs if r['metric'] == metric and r['action'] == 'keep')
+            check(block['n'] == n_kept, 'A: statistics n matches retained cells for %s' % metric)
+        total_n = sum(b['n'] for b in st2['by_metric'].values())
+        check(total_n == res_a['quality']['kept'], 'A: statistics total n equals ledger kept count')
+        check(dq2['totals']['missing'] == res_a['quality']['missing'], 'A: dq missing matches qc')
+        print('blocks: statistics/data_quality reproducible from ledger (%d retained cells)' % total_n)
+
+        # --- determinism: same input twice -> identical result.json core ---
+        out1, out2 = tmp / 'd1', tmp / 'd2'
+        out1.mkdir(); out2.mkdir()
+        cfg = tmp / 'det.json'
+        dump(cfg, plan_a)
+        run.execute(FIX / 'A' / 'input' / 'case.json', cfg, out1)
+        run.execute(FIX / 'A' / 'input' / 'case.json', cfg, out2)
+        r1 = load(out1 / 'result.json')
+        r2 = load(out2 / 'result.json')
+        for k in ('statistics', 'data_quality', 'quality', 'main_result'):
+            check(r1[k] == r2[k], 'determinism: %s identical across runs' % k)
+        print('determinism: statistics/data_quality/quality identical across runs')
+
+    print('\nALL %d ASSERTIONS PASSED' % asserts)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
