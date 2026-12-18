@@ -159,6 +159,65 @@ def main():
             check(r1[k] == r2[k], 'determinism: %s identical across runs' % k)
         print('determinism: statistics/data_quality/quality identical across runs')
 
+        # --- no-plan path: derive rules from the dictionary alone ---
+        # The platform supplies a data table plus a dictionary, not our internal plan.
+        # A run with no plan must infer the rules and reach the same answer as the
+        # hand-written plan above.
+        noplan_dir = tmp / 'noplan'
+        noplan_dir.mkdir()
+        for f in ('table.csv', 'dictionary.md'):
+            src = FIX / 'A' / 'input' / f
+            (noplan_dir / f).write_bytes(src.read_bytes())
+        noplan_case = noplan_dir / 'case.json'
+        noplan_case.write_text(json.dumps({
+            'case_id': 'A-thermal-noplan', 'data': 'table.csv', 'dictionary': 'dictionary.md',
+            'output_contract': {'required_fields': ['case_id', 'status', 'statistics',
+                                                    'data_quality', 'uncertainty']},
+        }, ensure_ascii=False), encoding='utf8')
+        nout = tmp / 'noplan_out'
+        nout.mkdir()
+        nres = run.execute(noplan_case, None, nout)
+        nq = nres['quality']
+        check(nq['cells'] == qa['cells'] and nq['kept'] == qa['kept'],
+              'no-plan: same cell/kept counts as the hand-written plan')
+        na = [json.loads(x) for x in (nout / 'audit.jsonl').read_text(encoding='utf8').splitlines()]
+        check([D(r['candidate']) for r in na if r['action'] == 'keep'] ==
+              list(map(D, '20 2 12.5 -5 1.5 0 0.8 12.5 26.85 0 0 25 1 0.75'.split())),
+              'no-plan: exact retained values match the hand-written plan')
+        nstates = {}
+        for r in na:
+            nstates[r['state']] = nstates.get(r['state'], 0) + 1
+        check(nstates.get('unknown_unit') == 2, 'no-plan: undeclared unit (F) quarantined as unknown_unit')
+        check(nstates.get('out_of_range') == 2, 'no-plan: out-of-range cells quarantined')
+        check(any('inferred rule' in u for u in nres['uncertainty']),
+              'no-plan: inference notes disclosed in uncertainty')
+        check(nres['statistics'] and nres['data_quality'], 'no-plan: statistics/data_quality still produced')
+        print('no-plan: dictionary-derived rules reproduce the hand-written plan exactly (%d kept)'
+              % nq['kept'])
+
+        # --- no-plan path with a JSON dictionary (declares its own dialect) ---
+        nc = tmp / 'noplan_c'
+        nc.mkdir()
+        for f in ('summary.csv', 'dictionary.json'):
+            (nc / f).write_bytes((FIX / 'C' / 'input' / f).read_bytes())
+        nc_case = nc / 'case.json'
+        nc_case.write_text(json.dumps({
+            'case_id': 'C-noplan', 'data': 'summary.csv', 'dictionary': 'dictionary.json',
+            'output_contract': {'required_fields': ['case_id', 'status', 'data_quality']},
+        }, ensure_ascii=False), encoding='utf8')
+        ncout = tmp / 'noplan_c_out'
+        ncout.mkdir()
+        ncres = run.execute(nc_case, None, ncout)
+        check(ncres['quality']['kept'] == res_c['quality']['kept'],
+              'no-plan JSON: same retained count as the hand-written plan')
+        nca = [json.loads(x) for x in (ncout / 'audit.jsonl').read_text(encoding='utf8').splitlines()]
+        check([r['rid'] for r in nca if r['action'] == 'keep'] ==
+              [r['rid'] for r in c if r['action'] == 'keep'],
+              'no-plan JSON: same retained records')
+        check(ncres['quality']['ratio_conflicts'] == res_c['quality']['ratio_conflicts'],
+              'no-plan JSON: identical ratio-conflict count (comma decimal + semicolon read correctly)')
+        print('no-plan JSON: semicolon/comma dialect and ratio audit reproduce the hand-written plan')
+
     print('\nALL %d ASSERTIONS PASSED' % asserts)
     return 0
 
