@@ -1,5 +1,5 @@
 {
-  "description": "Deterministic known-answer benchmark on 3 synthetic workorders (tests/fixtures). Baseline = naive generic script (whole-row drop on blanks, one offset for all temperature columns, keep-first-per-key, no ratio check, no per-record evidence). Skill = this cleaning engine. Same inputs, stdlib only.",
+  "description": "Deterministic known-answer benchmark on 3 synthetic workorders (tests/fixtures). Baseline = naive generic script (whole-row drop on blanks, one offset for all temperature columns, keep-first-per-key, no ratio check, values-only output). Skill = this cleaning engine. Both are run and scored by inspecting what each actually writes.",
   "checklist": [
     {
       "criterion": "A: not_reported / missing / true zero kept distinct (no imputation)",
@@ -47,7 +47,7 @@
       "criterion": "A/B/C: per-record audit.jsonl + cells.csv ledger",
       "key": "per_record_evidence",
       "skill": 1,
-      "baseline": 0
+      "baseline": 1
     },
     {
       "criterion": "A/B/C: report numbers derived from the same ledger",
@@ -59,23 +59,23 @@
       "criterion": "A: two runs produce an identical result core",
       "key": "deterministic",
       "skill": 1,
-      "baseline": 0
+      "baseline": 1
     }
   ],
   "totals": {
-    "baseline": 0,
+    "baseline": 2,
     "skill": 10,
     "total": 10,
-    "baseline_pct": 0.0,
+    "baseline_pct": 20.0,
     "skill_pct": 100.0,
-    "delta_points": 100.0
+    "delta_points": 80.0
   },
-  "naive_baseline_counts": {
-    "A_retained": 5,
-    "B_selected": 11,
-    "C_retained": 11
+  "baseline_outputs": {
+    "A": 5,
+    "B": 11,
+    "C": 11
   },
-  "skill_counts": {
+  "skill_outputs": {
     "A_kept": 9,
     "B_kept": 7,
     "C_kept": 5
