@@ -462,6 +462,20 @@ def main():
               'duplicate id: colliding rows get distinct record ids')
         print('malformed input: ragged rows and duplicate ids reported, not fatal')
 
+        # rendering.previews must point at the rendered PNG (what an inspector opens),
+        # not at the SVG fallback — module-level claim vs artifact must agree
+        sm_dir = tmp / 'smoke'
+        sm_dir.mkdir()
+        sm_out = tmp / 'smoke_out'
+        sm_out.mkdir()
+        run.execute(ROOT / 'example.json', None, sm_out)
+        sm_res = load(sm_out / 'result.json')
+        prev = (sm_res.get('rendering') or {}).get('previews') or []
+        check(bool(prev), 'rendering.previews populated')
+        check(all(str(p).lower().endswith('.png') for p in prev),
+              'rendering.previews are PNG (not the SVG fallback): %s' % prev)
+        print('rendering: previews point at rendered PNG')
+
     print('\nALL %d ASSERTIONS PASSED' % asserts)
     return 0
 
