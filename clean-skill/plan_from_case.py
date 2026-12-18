@@ -560,6 +560,20 @@ def plan_from_case_files(case, base_dir):
         notes.extend(more)
     if plan is None:
         return None, notes
+    # A reported-ratio audit is stated in prose ("比较 |公布百分数 − 100×hits/total| 与…容差")
+    # while the numeric tolerance often sits in a companion dictionary. Attach it to the
+    # percentage-like metric when both the formula and the tolerance can be read.
+    try:
+        from ratio_from_case import apply_ratio_to_plan
+        task_text_r = ''
+        for name in ('task.md', 'task.txt', 'workorder.md'):
+            p = os.path.join(base_dir, name)
+            if os.path.exists(p):
+                task_text_r = _read_text(p)
+                break
+        apply_ratio_to_plan(plan, [text, task_text_r], header, notes)
+    except Exception as exc:  # noqa: BLE001
+        notes.append('ratio inference skipped: %s' % exc)
     # Cross-table primary-key alignment: the engine supports joins, but a dictionary-
     # derived plan never had any, so a case whose site/edition lookup tables live next
     # to the data would silently drop them. The work order states these rules in prose.
