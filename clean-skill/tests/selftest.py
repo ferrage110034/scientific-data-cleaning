@@ -495,6 +495,37 @@ def main():
         check('chart_selection' in sm_res, 'chart_selection exposed on result.json')
         print('statistics assumptions + chart selection present with reasons')
 
+        # --- database input: the task lists 数据库字段 among what must be covered ---
+        # A case may hand over a SQLite file instead of a CSV; the CSV loader would
+        # choke on the binary and the whole case would die.
+        import sqlite3 as _sqlite
+        db_dir = tmp / 'dbcase'
+        db_dir.mkdir()
+        db_path = db_dir / 'lab.db'
+        con = _sqlite.connect(str(db_path))
+        con.execute('CREATE TABLE measurements (rid TEXT, conc REAL, unit TEXT)')
+        con.executemany('INSERT INTO measurements VALUES (?,?,?)',
+                        [('1', 5.0, 'mg/L'), ('2', 6.0, 'g/L'), ('3', None, 'mg/L')])
+        con.commit()
+        con.close()
+        (db_dir / 'dictionary.md').write_text(
+            'conc 为浓度，目标 mg/L，g/L 乘 1000，mg/L 不变，范围 [0,100]。\n', encoding='utf8')
+        (db_dir / 'case.json').write_text(json.dumps(
+            {'case_id': 'dbcase', 'data': 'lab.db', 'dictionary': 'dictionary.md'}), encoding='utf8')
+        db_out = db_dir / 'out'
+        rc_db = subprocess.call([sys.executable, '-B', str(ROOT / 'run.py'),
+                                 str(db_dir / 'case.json'), '--out', str(db_out)],
+                                cwd=str(ROOT), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        check(rc_db in (0, 1), 'database: SQLite input does not abort (exit %s)' % rc_db)
+        check((db_out / 'result.json').exists(), 'database: result.json written for a .db input')
+        db_rows = [json.loads(x) for x in (db_out / 'audit.jsonl').read_text(encoding='utf8').splitlines()]
+        check(len(db_rows) == 3, 'database: all three rows read from the table')
+        check(any(r['state'] == 'out_of_range' for r in db_rows),
+              'database: the 6 g/L -> 6000 mg/L value is range-quarantined')
+        check(any(r['state'] == 'blank' for r in db_rows),
+              'database: the NULL cell is marked blank, not zero')
+        print('database: SQLite table read, converted, range-checked, NULL marked')
+
     print('\nALL %d ASSERTIONS PASSED' % asserts)
     return 0
 
