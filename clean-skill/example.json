@@ -1,0 +1,15 @@
+{
+  "case_id":"synthetic-thermal",
+  "output_contract":{"required_fields":["case_id","status","sources","evidence","change_log","uncertainty","provenance","counts"]},
+  "plan":{
+    "source":"Synthetic table 1: temperature columns",
+    "records":[{"group":"01","temp":"293.15","spread":"2","scale":"K"},{"group":"1","temp":"NR","spread":"0.6","scale":"°C"}],
+    "key":["group"],
+    "measures":[{"value":"temp","metric":"mean","unit_col":"scale"},{"value":"spread","metric":"sd","unit_col":"scale"}],
+    "metrics":{
+      "mean":{"target":"°C","units":{"K":[1,"-273.15"],"°C":[1,0]},"bounds":[-50,80],"missing":{"NR":"not_reported"},"source":"Synthetic table 1 note a: absolute temperature"},
+      "sd":{"target":"°C","units":{"K":[1,0],"°C":[1,0]},"bounds":[0,30],"source":"Synthetic table 1 note b: interval"}
+    },
+    "bindings":{"counts":{"cells":"$quality.cells","retained":"$quality.kept"}}
+  }
+}
