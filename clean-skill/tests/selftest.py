@@ -12,6 +12,7 @@ Fixtures are self-made synthetic data, not platform cases or official answers.
 """
 import csv
 import json
+import subprocess
 import sys
 import tempfile
 from decimal import Decimal as D
@@ -217,6 +218,27 @@ def main():
         check(ncres['quality']['ratio_conflicts'] == res_c['quality']['ratio_conflicts'],
               'no-plan JSON: identical ratio-conflict count (comma decimal + semicolon read correctly)')
         print('no-plan JSON: semicolon/comma dialect and ratio audit reproduce the hand-written plan')
+
+        # --- failure paths still emit an honest structured result ---
+        # The platform contract requires a result.json; a crash with no file would look
+        # like a missing run. An unusable case must produce status=error, not silence.
+        bad_dir = tmp / 'bad'
+        bad_dir.mkdir()
+        bad_case = bad_dir / 'case.json'
+        bad_case.write_text(json.dumps({'case_id': 'no-dictionary', 'data': 'nope.csv'},
+                                       ensure_ascii=False), encoding='utf8')
+        bad_out = bad_dir / 'out'
+        bad_out.mkdir()
+        rc = subprocess.call([sys.executable, '-B', str(ROOT / 'run.py'),
+                              str(bad_case), '--out', str(bad_out)],
+                             cwd=str(ROOT), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        check(rc == 2, 'failure path exits 2')
+        check((bad_out / 'result.json').exists(), 'failure path still writes result.json')
+        err = json.loads((bad_out / 'result.json').read_text(encoding='utf8'))
+        check(err.get('status') == 'error', 'failure path marks status=error (not a fabricated ok)')
+        check(err.get('case_id') == 'no-dictionary', 'failure path preserves case_id')
+        check(err.get('error'), 'failure path records the concrete error')
+        print('failure path: exit 2 with an honest status=error result.json')
 
     print('\nALL %d ASSERTIONS PASSED' % asserts)
     return 0
