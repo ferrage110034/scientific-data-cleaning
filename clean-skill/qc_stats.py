@@ -115,6 +115,48 @@ def _t_cdf(t, df):
     return 1.0 - p2 / 2.0 if t >= 0 else p2 / 2.0
 
 
+def _skew(xs):
+    """Fisher-Pearson skewness (G1) on the retained values."""
+    n = len(xs)
+    if n < 3:
+        return None
+    m = _mean(xs)
+    m2 = sum((x - m) ** 2 for x in xs) / n
+    m3 = sum((x - m) ** 3 for x in xs) / n
+    if m2 == 0:
+        return 0.0
+    g1 = m3 / (m2 ** 1.5)
+    return g1 * math.sqrt(n * (n - 1)) / (n - 2)
+
+
+def _assumptions(vals):
+    """Statistical-assumption diagnostics for one metric's retained values.
+
+    The task statement lists 统计假设 alongside missing values / outliers / duplicates
+    as something the deliverable must cover. These are diagnostics only — the skill
+    does not run inferential tests, so it reports what the data supports and says so.
+    """
+    n = len(vals)
+    diag = {'n': n}
+    if n == 0:
+        diag['status'] = 'no_retained_values'
+        return diag
+    if n < 3:
+        diag['status'] = 'insufficient_n_for_assumption_checks'
+        diag['note'] = 'fewer than 3 retained values; no normality/independence claim made'
+        return diag
+    sk = _skew(vals)
+    diag['skew_g1'] = _rounded(sk)
+    diag['normal_like'] = bool(sk is not None and abs(sk) < 0.5)
+    diag['normal_rule'] = '|G1| < 0.5 treated as approximately symmetric (descriptive only)'
+    diag['independent_observations'] = 'unknown'
+    diag['independence_note'] = 'the source does not document sampling; independence cannot be verified'
+    diag['suggested_test'] = ('t-test / ANOVA if groups are compared and normality holds'
+                              if diag['normal_like'] else
+                              'rank-based test (Mann-Whitney / Kruskal-Wallis) preferred')
+    return diag
+
+
 def _rounded(x, nd=6):
     if x is None:
         return None
@@ -158,13 +200,58 @@ def statistics_from_ledger(records, qc):
             'mean_ci95': ci,
             'unit': next((r['unit'] for r in records
                           if r['action'] == 'keep' and r['metric'] == metric and r.get('unit')), None),
+            'assumptions': _assumptions(vals),
         }
     return {
         'basis': 'retained cells only (action=keep); missing/censored/conflict never imputed',
         'n_retained_cells': qc.get('kept'),
         'n_source_rows': qc.get('source_rows'),
+        'assumption_summary': {
+            m: (b.get('assumptions') or {}).get('status', 'checked')
+            for m, b in out.items()
+        },
         'by_metric': out,
     }
+
+
+def chart_selection(statistics, data_quality):
+    """Recommend chart types from the actual cleaned structure, with reasons.
+
+    The task statement lists 图表选择 among the things the deliverable must cover. A
+    generic "use a bar chart" is not useful, so each recommendation names the field it
+    applies to and why that encoding fits (or why an alternative does not).
+    """
+    recs = []
+    by_metric = (statistics or {}).get('by_metric') or {}
+    fields = (data_quality or {}).get('fields') or {}
+    # distribution of each metric -> histogram
+    for m, b in by_metric.items():
+        n = b.get('n') or 0
+        if n >= 3:
+            recs.append({
+                'purpose': 'distribution', 'field': m, 'chart': 'histogram',
+                'why': 'one continuous field, n=%d; a histogram shows spread/skew' % n,
+                'not': 'pie chart — cannot show spread or outliers',
+            })
+    # group comparison -> box plot when there is more than one metric to compare
+    if len(by_metric) >= 2:
+        names = list(by_metric)
+        recs.append({
+            'purpose': 'comparison', 'fields': names, 'chart': 'box plot',
+            'why': 'several continuous fields on the same unit can be compared by spread; '
+                   'a box plot keeps median/IQR/outliers visible',
+            'not': 'mean-only bar chart — hides dispersion and outliers',
+        })
+    # missingness -> missing-rate bar chart (already emitted by qc_figures)
+    if fields:
+        worst = max(fields.items(), key=lambda kv: (kv[1].get('missing_rate') or 0))
+        recs.append({
+            'purpose': 'data quality', 'field': worst[0], 'chart': 'missing-rate bar chart',
+            'why': 'field-level missingness is directly comparable across fields '
+                   '(worst: %s at %.2f%%)' % (worst[0], 100.0 * (worst[1].get('missing_rate') or 0)),
+            'not': 'a single overall number — it hides which field is affected',
+        })
+    return recs
 
 
 def data_quality_from_ledger(records, qc):
