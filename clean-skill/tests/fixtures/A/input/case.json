@@ -1,0 +1,7 @@
+{
+  "case_id":"A-thermal",
+  "materials":["table.csv","dictionary.md","task.md"],
+  "output_contract":{
+    "case_id":"string","status":"ok|partial|error","main":"cells.csv","evidence":"audit.jsonl","quality":"qc.json","uncertainty":"array of strings","replay":"replay.py"
+  }
+}
