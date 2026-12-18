@@ -376,6 +376,28 @@ def main():
               'clause scoping: only K gets the offset, not the target unit C')
         print('unit aliases and clause-scoped conversions verified')
 
+        # --- non-UTF-8 (GBK) tables: Chinese lab exports are often GBK/GB18030, and
+        #     reading them as utf-8 used to kill the whole case with a decode error ---
+        from encoding_detect import sniff_encoding
+        gbk_dir = tmp / 'gbk_case'
+        gbk_dir.mkdir()
+        (gbk_dir / 't.csv').write_bytes('rid,温度,单位\n1,20,℃\n'.encode('gbk'))
+        (gbk_dir / 'dictionary.md').write_text('温度 为均值，目标 ℃，范围 [-50,80]。\n', encoding='utf8')
+        (gbk_dir / 'case.json').write_text(json.dumps(
+            {'case_id': 'gbk', 'data': 't.csv', 'dictionary': 'dictionary.md'}), encoding='utf8')
+        enc, ok = sniff_encoding(str(gbk_dir / 't.csv'))
+        check(ok and enc in ('gb18030', 'gbk'), 'encoding: GBK table sniffed (got %r)' % enc)
+        gbk_out = gbk_dir / 'out'
+        rc = subprocess.call([sys.executable, '-B', str(ROOT / 'run.py'),
+                              str(gbk_dir / 'case.json'), '--out', str(gbk_out)],
+                             cwd=str(ROOT), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        check(rc in (0, 1), 'encoding: GBK table no longer crashes (exit %s)' % rc)
+        grj = gbk_out / 'result.json'
+        check(grj.exists(), 'encoding: GBK table produced result.json')
+        gq = json.loads(grj.read_text(encoding='utf8')).get('quality') or {}
+        check(gq.get('cells') == 1, 'encoding: GBK table cell read')
+        print('encoding: GBK/GB18030 table sniffed and processed')
+
     print('\nALL %d ASSERTIONS PASSED' % asserts)
     return 0
 
