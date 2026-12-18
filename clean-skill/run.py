@@ -12,6 +12,7 @@ from ledger import adjudicate, collect, csv_out, dump, load, require, summarize
 from qc_stats import statistics_from_ledger as qc_statistics
 from qc_stats import data_quality_from_ledger as qc_quality
 from qc_figures import emit_qc_figures
+from plan_from_case import plan_from_case_files as derive_plan
 
 
 def digest(p):
@@ -118,7 +119,18 @@ def verify(out):
 def execute(case_path, config, out):
     case=load(case_path)
     require(case.get('case_id') not in ('',None),'missing case_id')
-    plan=load(config) if config else case['plan']
+    plan_notes=[]
+    if config:
+        plan=load(config)
+    elif 'plan' in case:
+        plan=case['plan']
+    else:
+        # Platform cases ship a data table plus a dictionary/work order, not our
+        # internal plan. Derive one from the real materials instead of crashing.
+        plan,plan_notes=derive_plan(case,case_path.parent)
+        require(plan is not None,'No plan and no usable dictionary: '+'; '.join(plan_notes))
+        if case.get('data') or case.get('dataset') or case.get('table'):
+            plan.setdefault('file',case.get('data') or case.get('dataset') or case.get('table'))
     root=case_path.parent
     names=set(plan.get('materials',[]))|{j['file'] for j in plan.get('joins',[])}
     if 'file' in plan: names.add(plan['file'])
@@ -145,6 +157,9 @@ def execute(case_path, config, out):
     csv_out(out/'cells.csv',fields,export)
     csv_out(out/'cleaned.csv',fields,[r for r in export if r['action']=='keep'])
     uncertain=[f"{r['locator']}: {r['state']} / {r['action']}" for r in data if r['action'] in ('conflict','review') or r['state'] in ('warning','unverifiable')]
+    for note in plan_notes:
+        if note not in uncertain:
+            uncertain.append('inferred rule: '+note)
     if not qc['kept']: uncertain.append('No usable measurements; check coverage and dictionary')
     report=['# '+str(case['case_id']),f"{qc['source_rows']} input rows, {qc['cells']} cells, {qc['kept']} retained.",
             'Actions: '+json.dumps(qc['actions'],ensure_ascii=False),
