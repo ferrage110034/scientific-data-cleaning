@@ -311,6 +311,36 @@ def parse_dictionary_plan(dictionary_text, header, rows):
             rule['bounds'] = bounds
         if unknown:
             rule['undetermined_units'] = unknown
+
+        # Long-table layout: one measurement column whose meaning varies with a companion
+        # column ("printed 是汇总浓度或标准差", "mean 范围 [0,20]、SD 范围 [0,2]"). Two levels
+        # with their own bounds imply two metrics sharing this column — emit both, each
+        # with its own range, and have the measure read the level from that column.
+        levels = re.findall(r'([A-Za-z_][A-Za-z0-9_]*)\s*范围内?\s*\[\s*(-?\d+(?:\.\d+)?)\s*,\s*'
+                            r'(-?\d+(?:\.\d+)?)\s*\]', context)
+        metric_col_name = None
+        if len(levels) >= 2:
+            level_names = {lv[0] for lv in levels}
+            for c in (header if header else []):
+                if c == col or c == unit_col or c == id_col:
+                    continue
+                jj = header.index(c)
+                vals = {str(row[jj]).strip() for row in rows if str(row[jj]).strip()}
+                if vals and level_names <= vals:
+                    metric_col_name = c
+                    break
+        if metric_col_name:
+            for lv_name, lo, hi in levels:
+                sub_rule = dict(rule)
+                sub_rule['bounds'] = [float(lo), float(hi)]
+                sub_rule['source'] = 'dictionary:' + col + ':' + lv_name
+                metrics[lv_name] = sub_rule
+            measures.append({'value': col, 'metric_col': metric_col_name,
+                             **({'unit_col': unit_col} if unit_col else {'unit': target})})
+            notes.append('%s: long-table layout via %s; metrics %s with per-level bounds'
+                         % (col, metric_col_name, [lv[0] for lv in levels]))
+            continue
+
         metrics[col] = rule
         measures.append({'value': col, 'metric': col,
                          **({'unit_col': unit_col} if unit_col else {'unit': target})})
@@ -530,6 +560,39 @@ def plan_from_case_files(case, base_dir):
         notes.extend(more)
     if plan is None:
         return None, notes
+    # Cross-table primary-key alignment: the engine supports joins, but a dictionary-
+    # derived plan never had any, so a case whose site/edition lookup tables live next
+    # to the data would silently drop them. The work order states these rules in prose.
+    try:
+        from join_from_case import infer_joins
+        task_text = ''
+        for name in ('task.md', 'task.txt', 'workorder.md'):
+            p = os.path.join(base_dir, name)
+            if os.path.exists(p):
+                task_text = _read_text(p)
+                break
+        joins = infer_joins(text, task_text, header, base_dir, notes)
+        if joins:
+            plan['joins'] = joins
+            # A join target whose name says 'priority' is the ranking column the engine
+            # reads from plan['priority'] (same column name as the join's 'as').
+            for j in joins:
+                if re.search(r'priority|优先级', j.get('as', ''), re.I):
+                    plan.setdefault('priority', j['as'])
+                    break
+            # "业务键 (site_id,period,stat)" / "business key (...)" names the comparison key.
+            m = re.search(r'(?:业务键|business key|primary key)\s*[（(]([^）)]+)[）)]', task_text + text)
+            if m:
+                cols = [c.strip() for c in m.group(1).split(',') if c.strip()]
+                if cols and all(c in header or any(j['as'] == c for j in joins) for c in cols):
+                    plan['key'] = cols
+            # "低优先级有效数可独立入选" authorises adjudicating on eligible rows only;
+            # without it the engine conservatively defers any group containing an
+            # invalid row (and would keep far more cells than the work order allows).
+            if re.search(r'有效候选|有效数可独立入选|eligible[ -]?only|仅对有效', task_text + text, re.I):
+                plan['eligible_only'] = True
+    except Exception as exc:  # noqa: BLE001
+        notes.append('join inference skipped: %s' % exc)
     # The engine re-reads the table from `plan['file']`, so the dialect we sniffed to
     # build the plan must travel with it — otherwise a semicolon/tab table is read back
     # as one comma-joined column and every lookup fails with KeyError.
