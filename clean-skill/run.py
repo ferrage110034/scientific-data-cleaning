@@ -14,6 +14,8 @@ from qc_stats import data_quality_from_ledger as qc_quality
 from qc_figures import emit_qc_figures
 from plan_from_case import plan_from_case_files as derive_plan
 
+SKILL_VERSION = '1.1.1'
+
 
 def digest(p):
     return hashlib.sha256(p.read_bytes()).hexdigest()
@@ -188,7 +190,9 @@ def execute(case_path, config, out):
                 rendering={'backend':'pillow','ok':bool(charts),'status':'ok' if charts else 'not_attempted',
                            'previews':[c['file'] for c in charts],
                            'notes':'QC figures (missing-rate and action distribution) rendered as real PNG'},
-                provenance={'inputs':sources,'python':platform.python_version(),'replay':'python -B run.py inputs/case.json --plan plan.json --out replay'})
+                provenance={'inputs':sources,'python':platform.python_version(),
+                            'skill':'research-data-cleaning','version':SKILL_VERSION,
+                            'replay':'python -B run.py inputs/case.json --plan plan.json --out replay'})
     def bind(spec):
         if isinstance(spec,dict): return {k:bind(v) for k,v in spec.items()}
         if isinstance(spec,list): return [bind(v) for v in spec]
