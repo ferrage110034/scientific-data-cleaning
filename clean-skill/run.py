@@ -15,7 +15,7 @@ from qc_stats import chart_selection as qc_chart_selection
 from qc_figures import emit_qc_figures
 from plan_from_case import plan_from_case_files as derive_plan
 
-SKILL_VERSION = '1.2.9'
+SKILL_VERSION = '1.3.0'
 
 
 def digest(p):
@@ -182,6 +182,15 @@ def execute(case_path, config, out):
         uncertain.append('QC figure rendering skipped: '+type(e).__name__+': '+str(e))
     if charts:
         outputs+= [c['file'] for c in charts]
+    # A readable unit-conversion mapping table (forward + inverse for every declared
+    # unit). The task asks that conversions be reversible or leave a mapping table.
+    try:
+        from unit_mapping import write_mapping
+        mapping_files=write_mapping(out,plan,digest)
+        if mapping_files:
+            outputs+= mapping_files
+    except Exception as e:  # noqa: BLE001
+        uncertain.append('unit mapping table skipped: '+type(e).__name__+': '+str(e))
     evidence={'sha256':{name:digest(out/name) for name in outputs},'audit':'audit.jsonl','rules':'plan.json',
               'figures':charts}
     result=dict(case_id=case['case_id'],status='partial' if uncertain else 'ok',sources=sources,
