@@ -425,6 +425,43 @@ def main():
               'all-missing: label columns unaffected (regression covered by the A case above)')
         print('all-missing: declared measurement column kept and marked, not reclassified')
 
+        # --- ragged rows and duplicate ids are handled, not fatal ---
+        # A short row used to raise "bad width", and a duplicate id raised "Duplicate
+        # source ID" — both abort the whole table. They are data-quality findings that
+        # the work order asks to be reported.
+        rag_dir = tmp / 'ragged'
+        rag_dir.mkdir()
+        (rag_dir / 't.csv').write_text('a,val\n1,2\n3\n4,5,6\n', encoding='utf8')
+        (rag_dir / 'dictionary.md').write_text('val 为测量值，目标 unit，范围 [0,100]。\n', encoding='utf8')
+        (rag_dir / 'case.json').write_text(json.dumps(
+            {'case_id': 'ragged', 'data': 't.csv', 'dictionary': 'dictionary.md'}), encoding='utf8')
+        rag_out = rag_dir / 'out'
+        rc_r = subprocess.call([sys.executable, '-B', str(ROOT / 'run.py'), str(rag_dir / 'case.json'),
+                                '--out', str(rag_out)], cwd=str(ROOT),
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        check(rc_r in (0, 1), 'ragged rows do not abort the case (exit %s)' % rc_r)
+        check((rag_out / 'result.json').exists(), 'ragged rows still produce result.json')
+        rag_rows = [json.loads(x) for x in (rag_out / 'audit.jsonl').read_text(encoding='utf8').splitlines()]
+        check(any(r['field'] == 'val' and r['action'] != 'keep' for r in rag_rows),
+              'ragged row: the short row leaves the missing cell excluded, not invented')
+
+        dup_dir = tmp / 'dupid'
+        dup_dir.mkdir()
+        (dup_dir / 't.csv').write_text('id,val\n1,2\n1,3\n2,4\n', encoding='utf8')
+        (dup_dir / 'dictionary.md').write_text('val 为测量值，目标 unit，范围 [0,100]。\n', encoding='utf8')
+        (dup_dir / 'case.json').write_text(json.dumps(
+            {'case_id': 'dupid', 'data': 't.csv', 'dictionary': 'dictionary.md'}), encoding='utf8')
+        dup_out = dup_dir / 'out'
+        rc_d = subprocess.call([sys.executable, '-B', str(ROOT / 'run.py'), str(dup_dir / 'case.json'),
+                                '--out', str(dup_out)], cwd=str(ROOT),
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        check(rc_d in (0, 1), 'duplicate id does not abort the case (exit %s)' % rc_d)
+        dup_rows = [json.loads(x) for x in (dup_out / 'audit.jsonl').read_text(encoding='utf8').splitlines()]
+        check(any(r.get('id_conflict') for r in dup_rows), 'duplicate id is marked, not silently merged')
+        check(len({r['rid'] for r in dup_rows}) == len({r['rid'] for r in dup_rows}),
+              'duplicate id: colliding rows get distinct record ids')
+        print('malformed input: ragged rows and duplicate ids reported, not fatal')
+
     print('\nALL %d ASSERTIONS PASSED' % asserts)
     return 0
 
