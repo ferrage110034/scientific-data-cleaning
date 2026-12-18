@@ -29,13 +29,17 @@ def dump(path, data):
 
 
 def rows(path, plan):
+    cleanup = plan.get('header_cleanup') or {}
     with path.open(encoding=plan.get('encoding', 'utf-8-sig'), newline='') as f:
         reader = csv.DictReader(f, delimiter=plan.get('delimiter', '\t' if path.suffix=='.tsv' else ','), strict=True)
         keys = reader.fieldnames
         require(keys and len(set(keys))==len(keys) and all(x.strip() for x in keys), 'Bad header: '+path.name)
+        # Headers padded with spaces ("a , val ") are normalised to the names the plan
+        # was built from, so lookups by column name resolve.
+        rename = {k: cleanup.get(k, k) for k in keys}
         for i, row in enumerate(reader, 1):
             require(None not in row and None not in row.values(), f'{path.name}: bad width at {i}')
-            yield row
+            yield {rename.get(k, k): v for k, v in row.items()}
 
 
 def csv_out(path, columns, data):
