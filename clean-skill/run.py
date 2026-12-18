@@ -14,7 +14,7 @@ from qc_stats import data_quality_from_ledger as qc_quality
 from qc_figures import emit_qc_figures
 from plan_from_case import plan_from_case_files as derive_plan
 
-SKILL_VERSION = '1.2.5'
+SKILL_VERSION = '1.2.6'
 
 
 def digest(p):
