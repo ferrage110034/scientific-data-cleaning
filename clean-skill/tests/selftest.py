@@ -526,6 +526,25 @@ def main():
               'database: the NULL cell is marked blank, not zero')
         print('database: SQLite table read, converted, range-checked, NULL marked')
 
+        # --- the task asks conversions to be reversible or leave a mapping table ---
+        # Per-cell factors live in audit.jsonl; a readable mapping table must also exist,
+        # with the forward map and its inverse so a converted value traces back.
+        sm2 = tmp / 'smoke_map'
+        sm2.mkdir()
+        run.execute(ROOT / 'example.json', None, sm2)
+        check((sm2 / 'unit_mapping.csv').exists(), 'unit mapping: unit_mapping.csv written')
+        check((sm2 / 'unit_mapping.json').exists(), 'unit mapping: unit_mapping.json written')
+        mm = json.loads((sm2 / 'unit_mapping.json').read_text(encoding='utf8'))
+        check(len(mm) >= 1, 'unit mapping: has rows')
+        check(all(r.get('forward') and r.get('inverse') for r in mm if r.get('identity') is not None),
+              'unit mapping: every declared conversion has a forward and an inverse')
+        krow = next((r for r in mm if r['source_unit'] == 'K' and r['metric'] == 'mean'), None)
+        check(krow is not None and krow['offset_b'] == '-273.15',
+              'unit mapping: the K->C mean offset is listed with its factor')
+        check('unit_mapping.csv' in ((sm2 / 'result.json').read_text(encoding='utf8')),
+              'unit mapping: the table is listed among the deliverables')
+        print('unit mapping: reversible mapping table emitted (forward + inverse)')
+
     print('\nALL %d ASSERTIONS PASSED' % asserts)
     return 0
 
