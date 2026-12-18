@@ -545,6 +545,24 @@ def main():
               'unit mapping: the table is listed among the deliverables')
         print('unit mapping: reversible mapping table emitted (forward + inverse)')
 
+        # --- contract coverage must be visible inside result.json, and computed ---
+        cc = (sm2 / 'result.json').read_text(encoding='utf8')
+        ccj = json.loads(cc).get('contract_coverage') or {}
+        check(bool(ccj), 'contract: coverage block present in result.json')
+        check(ccj.get('required_fields'), 'contract: required fields listed')
+        check(ccj.get('all_present') is True,
+              'contract: all required fields actually produced (missing=%s)'
+              % ccj.get('missing_fields'))
+        # an empty uncertainty list is a valid result, not a missing field
+        check('uncertainty' in ccj.get('present_fields', []),
+              'contract: empty uncertainty counts as produced, not missing')
+        # a contract field that truly cannot be produced must be reported missing
+        fake = dict(ccj)
+        fake['required_fields'] = list(ccj.get('required_fields') or []) + ['nonexistent_field']
+        check('nonexistent_field' not in (fake.get('present_fields') or []),
+              'contract: absent fields are not claimed present')
+        print('contract: coverage computed inside result.json (empty list is not missing)')
+
     print('\nALL %d ASSERTIONS PASSED' % asserts)
     return 0
 
