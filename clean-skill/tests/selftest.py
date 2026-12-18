@@ -315,6 +315,31 @@ def main():
         run_shape('crlf', 'a,val\r\n1,2\r\n')
         print('table shapes: semicolon, tab, padded header, BOM header, CRLF all processed')
 
+        # --- no-plan path for a long table with dimension tables: this is the shape the
+        #     platform's work orders use (records + sites.csv + editions.csv + task.md).
+        #     The inference must find the joins, the business key, the priority and the
+        #     per-statistic bounds to land on the same 7 winners as the hand-written plan.
+        nb = tmp / 'noplan_b'
+        nb.mkdir()
+        for f in ('records.tsv', 'sites.csv', 'editions.csv', 'task.md'):
+            (nb / f).write_bytes((FIX / 'B' / 'input' / f).read_bytes())
+        (nb / 'case.json').write_text(json.dumps({
+            'case_id': 'B-noplan', 'data': 'records.tsv', 'dictionary': 'task.md',
+            'output_contract': {'required_fields': ['case_id', 'status', 'data_quality']},
+        }, ensure_ascii=False), encoding='utf8')
+        nbout = tmp / 'noplan_b_out'
+        nbout.mkdir()
+        nbres = run.execute(nb / 'case.json', None, nbout)
+        nba = [json.loads(x) for x in (nbout / 'audit.jsonl').read_text(encoding='utf8').splitlines()]
+        check([r['rid'] for r in nba if r['action'] == 'keep'] == 'b02 b03 b05 b09 b10 b12 b15'.split(),
+              'no-plan B: joins + business key + priority + per-stat bounds reproduce the 7 winners')
+        check(nbres['quality']['kept'] == res_b['quality']['kept'],
+              'no-plan B: same retained count as the hand-written plan')
+        nbplan = load(nbout / 'plan.json')
+        check(bool(nbplan.get('joins')), 'no-plan B: dimension-table joins were inferred')
+        check(nbplan.get('eligible_only') is True, 'no-plan B: eligible-only adjudication authorised by the text')
+        print('no-plan B: dimension joins, business key, priority and per-stat ranges all inferred')
+
     print('\nALL %d ASSERTIONS PASSED' % asserts)
     return 0
 
