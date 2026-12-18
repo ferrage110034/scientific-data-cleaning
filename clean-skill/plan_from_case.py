@@ -581,7 +581,28 @@ def plan_from_case_files(case, base_dir):
         from pathlib import Path as _Path
         from ledger import rows as _rows
         dpath = data_name if os.path.isabs(data_name) else os.path.join(base_dir, data_name)
-        recs = list(_rows(_Path(dpath), prog))
+        db_table = None
+        _db_rows = None
+        if str(dpath).lower().endswith(('.db', '.sqlite', '.sqlite3')):
+            # The task lists 数据库字段 among what the deliverable covers: a case may hand
+            # over a SQLite file instead of a CSV. Read the chosen table as a table.
+            from db_input import read_table as _db_read, schema_summary as _db_schema
+            hdr, body_rows, db_table = _db_read(dpath, case.get('db_table') or case.get('table_name'))
+            notes.append('database input: table %r (%d columns, %d rows)'
+                         % (db_table, len(hdr), len(body_rows)))
+            try:
+                sch = _db_schema(dpath, db_table)
+                notes.append('database schema: %s' % [(c['name'], c['type'], c['pk'])
+                                                      for c in sch.get('columns', [])])
+            except Exception:  # noqa: BLE001
+                pass
+            recs = [dict(zip(hdr, r)) for r in body_rows]
+            prog['db_table'] = db_table
+            # ledger.collect reads plan['records'] when present; a .db file cannot be
+            # re-read by the CSV loader, so carry the rows inline.
+            _db_rows = [dict(zip(hdr, r)) for r in body_rows]
+        else:
+            recs = list(_rows(_Path(dpath), prog))
         if not recs:
             return None, ['data table is empty']
         # Headers often carry padding ("a , val ") in exported spreadsheets. Left as-is
@@ -668,4 +689,7 @@ def plan_from_case_files(case, base_dir):
     # rename columns exactly the way the inference saw them.
     if header != raw_header:
         plan.setdefault('header_cleanup', dict(zip(raw_header, header)))
+    # A database input cannot be re-read by the CSV loader: hand the rows over inline.
+    if _db_rows:
+        plan.setdefault('records', _db_rows)
     return plan, notes
