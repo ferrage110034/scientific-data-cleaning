@@ -15,7 +15,7 @@ from qc_stats import chart_selection as qc_chart_selection
 from qc_figures import emit_qc_figures
 from plan_from_case import plan_from_case_files as derive_plan
 
-SKILL_VERSION = '1.3.0'
+SKILL_VERSION = '1.3.1'
 
 
 def digest(p):
@@ -215,14 +215,36 @@ def execute(case_path, config, out):
     for name,spec in plan.get('bindings',{}).items():
         require(name not in result,'Use a case adapter for reserved field '+name)
         result[name]=bind(spec)
+    # The contract coverage must also live inside result.json: an auditor reading only
+    # the main result should see which required fields are present/missing, not have to
+    # open a separate file. Computed from the contract, never asserted.
+    contract=case.get('output_contract')
+    required=[]
+    if isinstance(contract,dict):
+        required=contract.get('required_fields') or contract.get('required') or []
+    elif isinstance(contract,list):
+        required=contract
+    required=[r.get('name') if isinstance(r,dict) else r for r in required]
+    required=[r for r in required if isinstance(r,str)]
+    # Present means "the field was produced", not "the field is non-empty": an empty
+    # uncertainty list is a valid, meaningful result (there is nothing to flag) and must
+    # not be reported as a missing contract field.
+    present=[f for f in required if f in result and result[f] is not None]
+    missing=[f for f in required if f not in present]
+    result['contract_coverage']={'checked':bool(contract),'required_fields':required,
+                                 'present_fields':present,'missing_fields':missing,
+                                 'all_present':bool(contract) and not missing}
     dump(out/'result.json',result)
     bad=verify(out)
     if bad:
         result['status']='partial'
         result['uncertainty'].extend(bad)
+        result['contract_coverage']['all_present']=False
         dump(out/'result.json',result)
-    dump(out/'contract-check.json',{'checked':bool(case.get('output_contract')),'issues':bad,
-                                   'all_present':not bad and bool(case.get('output_contract'))})
+    dump(out/'contract-check.json',{'checked':bool(contract),'issues':bad,
+                                   'required_fields':required,'present_fields':present,
+                                   'missing_fields':missing,
+                                   'all_present':bool(contract) and not missing and not bad})
     return result
 
 
