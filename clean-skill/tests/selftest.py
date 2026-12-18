@@ -340,6 +340,21 @@ def main():
         check(nbplan.get('eligible_only') is True, 'no-plan B: eligible-only adjudication authorised by the text')
         print('no-plan B: dimension joins, business key, priority and per-stat ranges all inferred')
 
+        # --- ratio audit from prose: stated formula + stated tolerance attach; missing
+        #     tolerance is refused rather than invented ---
+        from ratio_from_case import infer_ratio
+        rh = ['cell', 'hits', 'total', 'share', 'scale']
+        rn = []
+        spec = infer_ratio(['share 为公布占比，比较 |公布百分数 - 100×hits/total| 与百分点容差 0.05。'],
+                           rh, rn)
+        check(spec and spec['numerator'] == 'hits' and spec['denominator'] == 'total',
+              'ratio prose: formula yields hits/total')
+        check(spec and spec['tolerance'] == '0.05', 'ratio prose: tolerance value captured')
+        rn2 = []
+        check(infer_ratio(['比较 |公布百分数 - 100×hits/total| 与容差。'], rh, rn2) is None,
+              'ratio prose: no tolerance stated -> rule refused (not invented)')
+        print('ratio prose: formula+tolerance inferred, missing tolerance refused')
+
     print('\nALL %d ASSERTIONS PASSED' % asserts)
     return 0
 
