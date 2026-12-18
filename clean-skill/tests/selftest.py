@@ -240,6 +240,54 @@ def main():
         check(err.get('error'), 'failure path records the concrete error')
         print('failure path: exit 2 with an honest status=error result.json')
 
+        # --- inference robustness: differently-worded dictionaries must still yield
+        #     correctly-shaped plans (the platform's three fixed cases are unseen, so
+        #     the parser must not depend on one particular phrasing) ---
+        sys.path.insert(0, str(ROOT))
+        from plan_from_case import plan_from_case_files
+
+        def infer(table_csv, dict_text, dict_name='dictionary.md'):
+            d = tmp / ('infer_' + str(abs(hash((table_csv, dict_text))) % 100000))
+            d.mkdir()
+            (d / 'table.csv').write_text(table_csv, encoding='utf8')
+            (d / dict_name).write_text(dict_text, encoding='utf8')
+            return plan_from_case_files(
+                {'case_id': 'infer', 'data': 'table.csv', 'dictionary': dict_name}, str(d))
+
+        # English wording, filler word between 'target' and the unit, range with '[a, b]'
+        pl, _ = infer('id,temp,unit\n1,300,K\n',
+                      'Column temp is the mean temperature; target unit C; '
+                      'allowed range [0, 100]. K subtract 273.15. C same.\n')
+        check(pl and pl['metrics']['temp']['target'] == 'C',
+              'infer: english "target unit C" resolves the unit to C (not the word "unit")')
+        check(pl['metrics']['temp']['units']['K'] == [1, -273.15],
+              'infer: english "K subtract 273.15" becomes the K offset')
+        check(pl['metrics']['temp'].get('bounds') == [0.0, 100.0],
+              'infer: english "allowed range [0, 100]" is picked up')
+
+        # A shared conversion sentence after two rule blocks must reach BOTH metrics,
+        # and a standard deviation must not take the additive offset.
+        pl, _ = infer('id,a,b,unit\n1,10,2,K\n',
+                      'A1. a 为均值，目标 C，允许 [-50,80]。\n'
+                      'B1. b 为标准差，目标 C，范围 [0,25]。\n'
+                      'K 的绝对温度减 273.15。\n')
+        check(pl['metrics']['a']['units']['K'] == [1, -273.15],
+              'infer: shared conversion reaches the mean metric')
+        check(pl['metrics']['b']['units']['K'] == [1, 0],
+              'infer: standard deviation keeps scale-only conversion (no offset)')
+        check(pl['metrics']['a'].get('bounds') == [-50.0, 80.0] and
+              pl['metrics']['b'].get('bounds') == [0.0, 25.0],
+              'infer: each metric keeps its own bounds (no cross-field bleed)')
+
+        # "单位 kg" phrasing (no 目标/target keyword) and a unitless metric
+        pl, _ = infer('id,weight\n1,3\n', 'weight 为重量，单位 kg，范围 [0,10]。\n')
+        check(pl['metrics']['weight']['target'] == 'kg',
+              'infer: "单位 kg" phrasing resolves the target unit')
+        pl, _ = infer('id,x\n1,2.5\n', '- x 表示长度。\n')
+        check(pl['metrics']['x']['target'] == 'unitless',
+              'infer: no stated unit yields "unitless" rather than echoing the column name')
+        print('inference robustness: 9 probes pass across english/chinese/edge phrasings')
+
     print('\nALL %d ASSERTIONS PASSED' % asserts)
     return 0
 
