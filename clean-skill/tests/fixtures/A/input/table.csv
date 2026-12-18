@@ -1,0 +1,8 @@
+row_id,panel,period,T_avg,T_sd,T_unit,yield,scale,source
+r1,001,W1,293.15,2.00,K,0.125,fraction,p4:T2:R1
+r2,001,W2,−5.0,1.50,°C,0,%,p4:T2:R2
+r3,01,W1,NA,0.80,°C,12.5,%,p4:T2:R3
+r4,02,W2,300.00,-1,K,1.05,fraction,p4:T2:R4
+r5,03,W1,0,0,°C,<0.5,%,p4:T2:R5
+r6,04,W1,32,4,°F,,%,p4:T2:R6
+r7,05,W2,298.15,1.0,K,0.75,%,p4:T2:R7
